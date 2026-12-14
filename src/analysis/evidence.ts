@@ -5,9 +5,10 @@ import type { YearMetrics } from "./metrics.js";
  * Builds stable, citable evidence items. The LLM may only cite IDs that
  * exist here; validation drops anything else.
  *
- * Privacy: `toModelPayload` pseudonymizes repository names and other
- * people's usernames, truncates snippets, and (unless allowPrivateText)
- * excludes free text from private repositories entirely.
+ * Privacy: `toModelPayload` pseudonymizes repository names, strips URLs
+ * (which contain real repo names), truncates snippets, and (unless
+ * allowPrivateText) excludes free text from private repositories entirely,
+ * including private example comments attached to feedback themes.
  */
 export function buildEvidence(input: CollectedActivity, metrics: YearMetrics): EvidenceItem[] {
   const items: EvidenceItem[] = [];
@@ -18,7 +19,7 @@ export function buildEvidence(input: CollectedActivity, metrics: YearMetrics): E
 
   // Metric-level evidence (always available, citable by findings)
   const metricEvidence: [string, string][] = [
-    [`Merged ${metrics.totals.pullRequestsMerged} of ${metrics.totals.pullRequestsOpened + metrics.totals.pullRequestsClosedUnmerged} closed/opened PRs (merge rate ${pct(metrics.totals.mergeRate)}).`,
+    [`Merged ${metrics.totals.pullRequestsMerged} of ${metrics.totals.pullRequestsMerged + metrics.totals.pullRequestsClosedUnmerged} closed PRs (merge rate ${pct(metrics.totals.mergeRate)}).`,
       "pr-merge-rate"],
     [`Large/XL PRs (≥500 changed lines): ${metrics.pullRequestSize.large + metrics.pullRequestSize.xl} (${pct(metrics.pullRequestSize.largeOrXlShare)}), median ${metrics.pullRequestSize.medianLines ?? "n/a"} lines.`, "pr-size"],
     [`Median time-to-merge ${metrics.timeToMerge.medianHours !== null ? `${metrics.timeToMerge.medianHours.toFixed(1)}h` : "n/a"} over ${metrics.timeToMerge.sample} merged PRs.`, "time-to-merge"],
@@ -38,7 +39,10 @@ export function buildEvidence(input: CollectedActivity, metrics: YearMetrics): E
       id: nextId(),
       kind: "feedback-theme",
       title: `Reviewers raised "${theme.theme}" ${theme.count} times on your PRs`,
-      snippet: theme.example,
+      // Aggregate title/count are safe; the example comment text is only
+      // included when it came from a public PR. (The full example still
+      // appears in the *local* report via metrics.feedbackThemes.)
+      snippet: theme.exampleIsPrivate ? undefined : theme.example,
       isPrivate: false,
       meta: { theme: theme.theme, count: theme.count },
     });
@@ -122,35 +126,32 @@ function spreadSample<T>(arr: T[], max: number): T[] {
 export interface ModelEvidencePayload {
   evidence: EvidenceItem[];
   repoMap: Record<string, string>;
-  userMap: Record<string, string>;
 }
 
 /**
  * Redacted, size-bounded evidence for the LLM.
  * - Private free text excluded unless allowPrivateText.
- * - Repo names -> repo-1…, other usernames -> person-1… (viewer kept).
+ * - Repo names -> repo-1…; URLs stripped entirely (they embed real
+ *   owner/repo names and would defeat the aliasing). URLs remain in the
+ *   local report/JSON — they just never reach the model.
+ * - Note: usernames inside public comment snippets are NOT pseudonymized;
+ *   snippets come from public threads by default.
  */
 export function toModelPayload(
   evidence: EvidenceItem[],
   viewerLogin: string,
   opts: { allowPrivateText: boolean; maxItems?: number },
 ): ModelEvidencePayload {
+  void viewerLogin; // kept in the signature for call-site clarity/back-compat
   const maxItems = opts.maxItems ?? 80;
   const repoMap: Record<string, string> = {};
-  const userMap: Record<string, string> = {};
   const repoAlias = (name: string) => {
     if (!repoMap[name]) repoMap[name] = `repo-${Object.keys(repoMap).length + 1}`;
     return repoMap[name];
   };
-  const userAlias = (name: string) => {
-    if (name === viewerLogin) return name;
-    if (!userMap[name]) userMap[name] = `person-${Object.keys(userMap).length + 1}`;
-    return userMap[name];
-  };
   const redact = (text: string): string => {
     let out = text;
     for (const [real, alias] of Object.entries(repoMap)) out = out.split(real).join(alias);
-    for (const [real, alias] of Object.entries(userMap)) out = out.split(real).join(alias);
     return out;
   };
 
@@ -180,6 +181,7 @@ export function toModelPayload(
   }
   const redacted = selected.map((e) => ({
     ...e,
+    url: undefined, // URLs embed real owner/repo — never send them to the model
     title: redact(e.title),
     snippet: e.snippet ? redact(e.snippet).slice(0, 300) : e.snippet,
     meta: {
@@ -188,6 +190,5 @@ export function toModelPayload(
     },
   }));
 
-  void userAlias; // usernames in snippets are rare; repo redaction is the main guard
-  return { evidence: redacted, repoMap, userMap };
+  return { evidence: redacted, repoMap };
 }

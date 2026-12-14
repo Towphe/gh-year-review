@@ -85,7 +85,7 @@ export interface YearMetrics {
   topRepositories: RepoStat[];
   languages: { language: string; pullRequests: number; reviewsGiven: number }[];
   /** Keyword themes in feedback received — reviewer comments, not proven errors. */
-  feedbackThemes: { theme: string; count: number; example: string }[];
+  feedbackThemes: { theme: string; count: number; example: string; exampleIsPrivate: boolean }[];
   coverage: CollectedActivity["coverage"];
   warnings: string[];
 }
@@ -168,18 +168,31 @@ export function computeMetrics(input: CollectedActivity): YearMetrics {
   const allThreads = pullRequests.flatMap((p) => p.reviewThreadsReceived);
   const threadComments = allThreads.flatMap((t) => t.comments);
 
-  // Feedback themes (on comment text received)
+  // Feedback themes (on comment text received). Privacy-aware: prefer a
+  // public example comment; only fall back to a private one (flagged via
+  // exampleIsPrivate) when no public match exists.
+  const commentsWithPrivacy = pullRequests.flatMap((p) =>
+    p.reviewThreadsReceived.flatMap((t) => t.comments.map((c) => ({ ...c, isPrivate: p.isPrivate }))),
+  );
   const feedbackThemes: YearMetrics["feedbackThemes"] = [];
   for (const { theme, patterns } of FEEDBACK_THEMES) {
     let count = 0;
     let example = "";
-    for (const c of threadComments) {
+    let exampleIsPrivate = true;
+    for (const c of commentsWithPrivacy) {
       if (patterns.some((re) => re.test(c.bodyText))) {
         count++;
-        if (!example) example = c.bodyText.slice(0, 220);
+        if (!example) {
+          example = c.bodyText.slice(0, 220);
+          exampleIsPrivate = c.isPrivate;
+        } else if (exampleIsPrivate && !c.isPrivate) {
+          // Upgrade to a public example when one appears.
+          example = c.bodyText.slice(0, 220);
+          exampleIsPrivate = false;
+        }
       }
     }
-    if (count >= 2) feedbackThemes.push({ theme, count, example });
+    if (count >= 2) feedbackThemes.push({ theme, count, example, exampleIsPrivate });
   }
   feedbackThemes.sort((a, b) => b.count - a.count);
 
@@ -303,17 +316,29 @@ export function computeMetrics(input: CollectedActivity): YearMetrics {
       p90Hours: percentile(mergeHours, 90),
     },
     feedbackReceived: {
-      totalReviewsReceived: allReviewsReceived.length,
+      // Connection totals where the collector captured them (nested caps mean
+      // fetched-node counts can be lower); state/thread breakdowns below
+      // remain fetched-node based and are lower bounds when truncated.
+      totalReviewsReceived: pullRequests.reduce(
+        (s, p) => s + (p.reviewsReceivedTotal ?? p.reviewsReceived.length),
+        0,
+      ),
       changesRequested: allReviewsReceived.filter((r) => r.state === "CHANGES_REQUESTED").length,
       approvals: allReviewsReceived.filter((r) => r.state === "APPROVED").length,
-      reviewThreads: allThreads.length,
+      reviewThreads: pullRequests.reduce(
+        (s, p) => s + (p.reviewThreadsReceivedTotal ?? p.reviewThreadsReceived.length),
+        0,
+      ),
       unresolvedThreads: allThreads.filter((t) => !t.isResolved && !t.isOutdated).length,
       outdatedThreads: allThreads.filter((t) => t.isOutdated).length,
       distinctReviewers: new Set(
         allReviewsReceived.map((r) => r.authorLogin).filter(Boolean),
       ).size,
       commentsTotal: threadComments.length,
-      threadsPerPr: share(allThreads.length, pullRequests.length),
+      threadsPerPr: share(
+        pullRequests.reduce((s, p) => s + (p.reviewThreadsReceivedTotal ?? p.reviewThreadsReceived.length), 0),
+        pullRequests.length,
+      ),
     },
     reviewStyle: {
       approvalsGiven: reviewsGiven.filter((r) => r.state === "APPROVED").length,

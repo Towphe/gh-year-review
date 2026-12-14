@@ -119,6 +119,24 @@ export class GitHubCollector {
         `${summary.restrictedContributionsCount} contribution(s) are in repositories this token cannot access (restricted). Totals include them on your profile only when private counts are enabled; detail below excludes them.`,
       );
     }
+    // commitContributionsByRepository is capped at 25 repos and its daily
+    // contributions connection at 100 days per repo (newest first). Surface
+    // truncation instead of presenting partial trend buckets as complete.
+    if (summary.totalRepositoriesWithContributedCommits > commitRepos.length) {
+      warnings.push(
+        `Commit detail covers ${commitRepos.length} of ${summary.totalRepositoriesWithContributedCommits} repositories with commits (top 25 by GitHub's ordering); per-repo trends exclude the rest.`,
+      );
+      truncated = true;
+    }
+    const reposWithTruncatedDays = (cc.commitContributionsByRepository ?? []).filter(
+      (c: any) => (c.contributions?.totalCount ?? 0) > (c.contributions?.nodes?.length ?? 0),
+    );
+    if (reposWithTruncatedDays.length > 0) {
+      warnings.push(
+        `Daily commit counts are truncated for ${reposWithTruncatedDays.length} repo(s) active on more than 100 days (newest 100 days fetched). Monthly commit trends and the first/second-half comparison undercount the earliest period for those repos; annual commit totals are unaffected.`,
+      );
+      truncated = true;
+    }
 
     // 2) Authored PRs (with received reviews/threads), reviews given, issues.
     //    Promise.allSettled so one failing stream doesn't lose the whole report.
@@ -183,9 +201,13 @@ export class GitHubCollector {
       warnings,
     );
     const out: PullRequestActivity[] = [];
+    let threadsWithTruncatedComments = 0;
     for (const n of nodes) {
       if (n.isRestricted || !n.pullRequest) continue;
       const pr = n.pullRequest;
+      for (const t of pr.reviewThreads?.nodes ?? []) {
+        if ((t.comments?.totalCount ?? 0) > (t.comments?.nodes?.length ?? 0)) threadsWithTruncatedComments++;
+      }
       out.push({
         id: pr.id,
         number: pr.number,
@@ -219,7 +241,26 @@ export class GitHubCollector {
           })),
         })),
         commentCount: pr.comments?.totalCount ?? 0,
+        reviewsReceivedTotal: pr.reviews?.totalCount ?? undefined,
+        reviewThreadsReceivedTotal: pr.reviewThreads?.totalCount ?? undefined,
       });
+    }
+    // Nested connections are capped in the query (reviews/threads 20, comments 5/thread).
+    // Surface that instead of silently presenting truncated counts as totals.
+    const truncatedPrs = out.filter(
+      (p) =>
+        (p.reviewsReceivedTotal ?? p.reviewsReceived.length) > p.reviewsReceived.length ||
+        (p.reviewThreadsReceivedTotal ?? p.reviewThreadsReceived.length) > p.reviewThreadsReceived.length,
+    );
+    if (truncatedPrs.length > 0) {
+      warnings.push(
+        `Feedback detail is truncated for ${truncatedPrs.length} PR(s) (reviews/threads capped at 20 per PR in the query). Thread/review counts use connection totals where available; unresolved-thread and theme counts are lower bounds for those PRs.`,
+      );
+    }
+    if (threadsWithTruncatedComments > 0) {
+      warnings.push(
+        `${threadsWithTruncatedComments} review thread(s) have more than 5 comments; only the first 5 per thread were fetched, so comment counts and feedback themes are lower bounds there.`,
+      );
     }
     return out;
   }

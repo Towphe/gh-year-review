@@ -13,8 +13,13 @@ function fakeClient(): GitHubClientLike {
       additions: 10, deletions: 5, changedFiles: 1,
       repository: { nameWithOwner: "dev/alpha", url: "https://github.com/dev/alpha", isPrivate: false, primaryLanguage: { name: "TypeScript" } },
       labels: { nodes: [] },
-      reviews: { totalCount: 0, nodes: [] },
-      reviewThreads: { totalCount: 0, nodes: [] },
+      reviews: { totalCount: n === 2 ? 25 : 0, nodes: [] },
+      reviewThreads: {
+        totalCount: n === 2 ? 3 : 0,
+        nodes: n === 2
+          ? [{ isResolved: false, isOutdated: false, path: "src/x.ts", comments: { totalCount: 9, nodes: [{ author: { login: "rev" }, bodyText: "please add a test", createdAt: "2026-01-01T00:00:00Z" }] } }]
+          : [],
+      },
       comments: { totalCount: 0 },
     },
   });
@@ -29,14 +34,14 @@ function fakeClient(): GitHubClientLike {
             contributionsCollection: {
               startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-12-31T00:00:00Z",
               totalCommitContributions: 3, totalIssueContributions: 0, totalPullRequestContributions: 2,
-              totalPullRequestReviewContributions: 1, totalRepositoriesWithContributedCommits: 1,
+              totalPullRequestReviewContributions: 1, totalRepositoriesWithContributedCommits: 30,
               totalRepositoriesWithContributedPullRequests: 1, totalRepositoriesWithContributedPullRequestReviews: 1,
               totalRepositoriesWithContributedIssues: 0,
               restrictedContributionsCount: 0, hasAnyRestrictedContributions: false,
               contributionCalendar: { totalContributions: 2, weeks: [{ contributionDays: [{ date: "2026-01-01", contributionCount: 2 }] }] },
               commitContributionsByRepository: [{
                 repository: { nameWithOwner: "dev/alpha", url: "https://github.com/dev/alpha", isPrivate: false, primaryLanguage: { name: "TypeScript" } },
-                contributions: { totalCount: 1, nodes: [{ commitCount: 3, occurredAt: "2026-01-01T00:00:00Z" }] },
+                contributions: { totalCount: 150, nodes: [{ commitCount: 3, occurredAt: "2026-01-01T00:00:00Z" }] },
               }],
             },
           },
@@ -91,6 +96,15 @@ describe("GitHubCollector", () => {
     expect(activity.reviewsGiven).toHaveLength(1);
     expect(activity.commits[0].messageHeadline).toBe("feat: x");
     expect(activity.coverage.prDetailsFetched).toBe(2);
+    // Regression: truncation must be surfaced, not silent.
+    const joined = activity.warnings.join("\n");
+    expect(activity.pullRequests[1].reviewsReceivedTotal).toBe(25);
+    expect(activity.pullRequests[1].reviewThreadsReceivedTotal).toBe(3);
+    expect(joined).toContain("Feedback detail is truncated for 1 PR(s)");
+    expect(joined).toContain("more than 5 comments");
+    expect(joined).toContain("Daily commit counts are truncated for 1 repo(s)");
+    expect(joined).toContain("top 25");
+    expect(activity.coverage.truncated).toBe(true);
   });
 
   it("surfaces 404 commit repos as warnings, not failures", async () => {

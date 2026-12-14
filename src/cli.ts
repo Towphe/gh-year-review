@@ -8,6 +8,7 @@ import { FileCache } from "./cache.js";
 import { GitHubClient } from "./github/client.js";
 import { GitHubCollector } from "./github/collector.js";
 import { buildGraph } from "./graph.js";
+import { OpenRouterAnalyzer } from "./analysis/openrouter.js";
 import { renderMarkdown, toReportJson } from "./reporting/markdown.js";
 import { GitHubApiError } from "./github/client.js";
 
@@ -25,36 +26,45 @@ async function promptHidden(prompt: string): Promise<string> {
     rl.close();
     return line.trim();
   }
+  // TTY: raw mode only — deliberately NO readline interface here, because a
+  // readline created with `output` echoes the typed characters in plaintext,
+  // which would defeat the hidden prompt.
   return await new Promise<string>((resolve) => {
-    const rl = createInterface({ input, output });
-    // Replace echo with a single '*' per keypress-ish: simplest robust approach
-    // is to hush output and print stars on data events.
     let value = "";
-    const onData = (buf: Buffer) => {
-      const ch = buf.toString();
-      if (ch === "\r" || ch === "\n" || ch === "\x04") {
-        cleanup();
-        output.write("\n");
-        resolve(value);
-      } else if (ch === "\x03") {
-        cleanup();
-        output.write("\n");
-        process.exit(130);
-      } else if (ch === "\x7f" || ch === "\b") {
-        if (value.length) {
-          value = value.slice(0, -1);
-          output.write("\b \b");
-        }
-      } else if (ch >= " " && ch <= "~") {
-        value += ch;
-        output.write("*");
-      }
-    };
+    let settled = false;
     const cleanup = () => {
       input.removeListener("data", onData);
-      rl.close();
       input.setRawMode?.(false);
       input.pause();
+    };
+    const onData = (buf: Buffer) => {
+      if (settled) return;
+      // Iterate per character so a pasted token arriving as one chunk works.
+      for (const ch of buf.toString()) {
+        if (ch === "\x1b") break; // swallow escape sequences (arrow keys etc.)
+        if (ch === "\r" || ch === "\n" || ch === "\x04") {
+          settled = true;
+          cleanup();
+          output.write("\n");
+          resolve(value);
+          return;
+        } else if (ch === "\x03") {
+          settled = true;
+          cleanup();
+          output.write("\n");
+          process.exit(130);
+        } else if (ch === "\x7f" || ch === "\b") {
+          if (value.length) {
+            value = value.slice(0, -1);
+            output.write("\b \b");
+          }
+        } else if (ch >= " " && ch <= "~") {
+          value += ch;
+          output.write("*");
+        }
+        // Ignore other control/escape sequences (also swallows escape
+        // sequences for arrow keys etc., which arrive as multi-char chunks).
+      }
     };
     input.setRawMode?.(true);
     input.resume();
@@ -101,9 +111,10 @@ async function main() {
       }
 
       const cacheEnabled = opts.cache !== false;
+      const openrouterApiKey = process.env.OPENROUTER_API_KEY ?? null;
       const config = buildConfig({
         githubToken: token,
-        openrouterApiKey: process.env.OPENROUTER_API_KEY ?? null,
+        openrouterApiKey,
         model: opts.model,
         year,
         outputDir: opts.output,
@@ -126,7 +137,15 @@ async function main() {
       const cache = new FileCache({ enabled: config.useCache });
       const client = new GitHubClient(token, { cache, fingerprint: config.tokenFingerprint });
       const collector = new GitHubCollector(client, progress);
-      const graph = buildGraph({ collector, progress });
+      // Analyzer + key are constructed here, outside graph state.
+      const graph = buildGraph({
+        collector,
+        progress,
+        createAnalyzer: (cfg) =>
+          cfg.useAi && openrouterApiKey
+            ? new OpenRouterAnalyzer(openrouterApiKey, cfg.model, progress)
+            : null,
+      });
 
       let final;
       try {

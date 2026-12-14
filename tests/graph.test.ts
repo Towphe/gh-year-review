@@ -26,6 +26,17 @@ function richActivity() {
   return { ...base, commits };
 }
 
+describe("config secrets", () => {
+  it("keeps tokens out of AppConfig (graph state)", () => {
+    const config = buildConfig({ githubToken: "gh-secret", openrouterApiKey: "sk-secret", year: 2026 });
+    expect((config as any).githubToken).toBeUndefined();
+    expect((config as any).openrouterApiKey).toBeUndefined();
+    expect(JSON.stringify(config)).not.toContain("gh-secret");
+    expect(JSON.stringify(config)).not.toContain("sk-secret");
+    expect(config.useAi).toBe(true); // derived from key presence, key itself not stored
+  });
+});
+
 describe("LangGraph pipeline", () => {
   it("runs deterministically with --no-ai semantics (useAi=false)", async () => {
     const config = buildConfig({ githubToken: "x", year: 2026, noAi: true });

@@ -77,6 +77,7 @@ export const PULL_REQUESTS_QUERY = /* GraphQL */ `
                   isOutdated
                   path
                   comments(first: 5) {
+                    totalCount
                     nodes { author { login } bodyText createdAt }
                   }
                 }

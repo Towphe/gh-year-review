@@ -4,7 +4,7 @@ import type { CollectedActivity, EvidenceItem, Findings } from "./models.js";
 import type { YearMetrics } from "./analysis/metrics.js";
 import { computeMetrics } from "./analysis/metrics.js";
 import { buildEvidence, toModelPayload } from "./analysis/evidence.js";
-import { OpenRouterAnalyzer, deterministicFindings, validateFindings } from "./analysis/openrouter.js";
+import { deterministicFindings, validateFindings } from "./analysis/openrouter.js";
 import { GitHubCollector } from "./github/collector.js";
 import type { GitHubClientLike } from "./github/client.js";
 import type { GitHubClient } from "./github/client.js";
@@ -75,11 +75,9 @@ export function buildGraph(deps: GraphDeps) {
     const metrics = state.metrics!;
     const evidence = state.evidence!;
     try {
-      const analyzer = deps.createAnalyzer
-        ? deps.createAnalyzer(cfg)
-        : cfg.openrouterApiKey
-          ? new OpenRouterAnalyzer(cfg.openrouterApiKey, cfg.model, progress)
-          : null;
+      // The analyzer (and its API key) is constructed by the caller and
+      // injected here — credentials never enter graph state. See GraphDeps.
+      const analyzer = deps.createAnalyzer ? deps.createAnalyzer(cfg) : null;
       if (!analyzer) throw new Error("OpenRouter analyzer unavailable");
       const payload = toModelPayload(evidence, state.activity!.profile.login, {
         allowPrivateText: cfg.allowPrivateText,

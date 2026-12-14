@@ -5,8 +5,10 @@ export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const GITHUB_API_URL = "https://api.github.com";
 
 export interface AppConfig {
-  githubToken: string;
-  openrouterApiKey: string | null;
+  // Deliberately NO secret tokens here: this object travels in LangGraph
+  // state, so credentials must never be fields of it. The GitHub token and
+  // OpenRouter key live only in the collector/analyzer clients constructed
+  // in cli.ts (outside graph state/checkpoints).
   model: string;
   year: number;
   from: string; // ISO
@@ -48,8 +50,6 @@ export function buildConfig(opts: {
   const { from, to } = yearRange(year);
   const useAi = !opts.noAi && Boolean(opts.openrouterApiKey);
   return {
-    githubToken: opts.githubToken,
-    openrouterApiKey: opts.openrouterApiKey ?? null,
     model: opts.model ?? process.env.OPENROUTER_MODEL ?? DEFAULT_MODEL,
     year,
     from,

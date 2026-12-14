@@ -68,13 +68,14 @@ export class OpenRouterAnalyzer {
   }
 
   async analyze(metrics: YearMetrics, evidence: EvidenceItem[]): Promise<Findings> {
-    const prompt = buildPrompt(metrics, evidence);
+    const basePrompt = buildPrompt(metrics, evidence);
+    let prompt = basePrompt;
     let lastError: unknown = null;
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         this.progress(
-          attempt === 0 ? "Analyzing with OpenRouter (DeepSeek V4.1 Flash 1017)…" : "Retrying analysis with a corrected prompt…",
+          attempt === 0 ? "Analyzing with OpenRouter (DeepSeek V4.1 Flash 1017)…" : "Retrying analysis with the validation error included…",
         );
         const res = await this.model.invoke([
           {
@@ -93,7 +94,14 @@ export class OpenRouterAnalyzer {
         return validateFindings(parsed, evidence);
       } catch (err) {
         lastError = err;
-        this.progress(`Analysis attempt ${attempt + 1} failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+        const msg = err instanceof Error ? err.message.slice(0, 600) : String(err);
+        this.progress(`Analysis attempt ${attempt + 1} failed: ${msg.slice(0, 200)}`);
+        // Feed the failure back so a retry can actually self-correct
+        // (invalid JSON, schema mismatch, unknown evidence ids, …).
+        prompt =
+          `${basePrompt}\n\n## Correction required\n` +
+          `Your previous response failed validation with this error:\n${msg}\n` +
+          `Return ONLY corrected JSON matching the schema, citing only evidence ids from the EV list above.`;
       }
     }
     throw lastError instanceof Error ? lastError : new Error("OpenRouter analysis failed");
@@ -163,7 +171,7 @@ function buildPrompt(metrics: YearMetrics, evidence: EvidenceItem[]): string {
       2,
     ),
     "",
-    "## Evidence (cite these EV ids; repo/person names are pseudonymized)",
+    "## Evidence (cite these EV ids; repo names are pseudonymized and URLs omitted)",
     evidenceLines || "(none)",
     "",
     "## Instructions",

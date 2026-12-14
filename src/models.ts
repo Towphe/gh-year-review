@@ -63,6 +63,9 @@ export interface PullRequestActivity {
   reviewsReceived: ReviewReceived[];
   reviewThreadsReceived: ReviewThreadReceived[];
   commentCount: number;
+  /** Connection totals when they exceed fetched nodes (nested caps). Optional for fixtures/back-compat. */
+  reviewsReceivedTotal?: number;
+  reviewThreadsReceivedTotal?: number;
 }
 
 export interface ReviewGiven {

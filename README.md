@@ -91,7 +91,7 @@ Either way: the token is never sent to OpenRouter, never written to cache keys
 All numbers (merge rate, PR size distribution, time-to-merge percentiles, monthly
 trends, commit-message hygiene, feedback-thread counts and keyword themes) are
 computed locally. The LLM receives only those metrics plus a bounded, redacted
-evidence pack: repository names and other people's usernames are pseudonymized,
+evidence pack: repository names are pseudonymized and URLs are stripped,
 snippets are truncated, and private-repo free text is excluded unless
 `--allow-private-text` is passed. Findings are JSON-Schema structured output,
 Zod-validated, and any finding citing an unknown evidence ID is dropped/downgraded.
