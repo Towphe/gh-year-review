@@ -1,7 +1,7 @@
-import type { EvidenceItem, Findings, Finding, ShippedTimeline } from "../models.js";
+import type { EvidenceItem, Findings, Finding, ShippedMatrix } from "../models.js";
+import { emptyShippedMatrix } from "../models.js";
 import type { YearMetrics } from "../analysis/metrics.js";
 import type { CollectedActivity } from "../models.js";
-import { timelineMode } from "../analysis/shipped.js";
 
 const pct = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
 const num = (v: number | null, suffix = "") => (v === null ? "n/a" : `${v}${suffix}`);
@@ -39,9 +39,7 @@ export function renderMarkdown(args: {
   year: number;
   model: string | null;
   generatedAt?: Date;
-  verbose?: boolean;
-  shipped?: ShippedTimeline;
-  aiUsed?: boolean;
+  shipped?: ShippedMatrix;
 }): string {
   const { activity, metrics, findings, evidenceByIdFallback } = {
     activity: args.activity,
@@ -99,40 +97,24 @@ export function renderMarkdown(args: {
   }
   lines.push("");
 
-  if (args.verbose) {
-    const shipped: ShippedTimeline = args.shipped ?? { entries: [] };
-    const mode = timelineMode(shipped);
-    const deterministicNote =
-      "Related PRs are grouped by month and repository with deterministic summaries (AI grouping unavailable or disabled).";
-    const groupingNote =
-      mode === "ai"
-        ? "Related PRs are grouped and summarized by AI."
-        : mode === "mixed"
-          ? "Related PRs are grouped by month and repository; summaries are AI-generated where available, with deterministic summaries used otherwise."
-          : mode === "deterministic" || !args.aiUsed
-            ? deterministicNote
-            : "Related PRs are grouped by month and repository; summaries are AI-generated where available, with deterministic summaries used otherwise.";
+  {
+    const shipped: ShippedMatrix = args.shipped ?? emptyShippedMatrix();
     lines.push("## What you shipped");
     lines.push("");
     lines.push(
-      `_Shipped means pull requests merged during each month (by merged date); open and closed-unmerged PRs are excluded. ${groupingNote}_`,
+      "_Number of pull requests merged per repository and month (by merged date); open and closed-unmerged PRs are excluded._",
     );
     lines.push("");
-    if (shipped.entries.length === 0) {
+    if (shipped.grandTotal === 0 || shipped.months.length === 0) {
       lines.push("_No pull requests were merged in this period._");
       lines.push("");
     } else {
-      let currentMonth = "";
-      for (const e of shipped.entries) {
-        if (e.month !== currentMonth) {
-          currentMonth = e.month;
-          lines.push(`### ${currentMonth}`);
-          lines.push("");
-        }
-        // Collapse whitespace/newlines: model descriptions are untrusted text
-        // and must not inject headings/images into the report structure.
-        lines.push(`- **${e.repository}** — ${e.description.replace(/\s+/g, " ").trim()}`);
+      lines.push(`| Repository | ${shipped.months.join(" | ")} |`);
+      lines.push(`| --- | ${shipped.months.map(() => "---:").join(" | ")} |`);
+      for (const row of shipped.rows) {
+        lines.push(`| \`${row.repository}\` | ${row.counts.join(" | ")} |`);
       }
+      lines.push(`| **Total** | ${shipped.totals.map((n) => `**${n}**`).join(" | ")} |`);
       lines.push("");
     }
   }
@@ -174,9 +156,6 @@ export function renderMarkdown(args: {
   lines.push("- Time-to-merge and size stats are descriptive, not performance scores. CI status is a current snapshot on GitHub and is not used as a historical failure rate.");
   lines.push("- The AI step receives aggregate metrics and redacted, bounded evidence samples — no source diffs, and no private free text unless `--allow-private-text` is set. Your GitHub token is never sent to the model provider.");
   for (const w of m.warnings) lines.push(`- ⚠️ ${w}`);
-  if (args.verbose && args.shipped?.diagnostics?.reasons?.length) {
-    for (const r of args.shipped.diagnostics.reasons) lines.push(`- Shipped summarization: ${r}.`);
-  }
   lines.push("");
   lines.push("---");
   lines.push("");
@@ -193,8 +172,7 @@ export function toReportJson(args: {
   year: number;
   model: string | null;
   aiUsed: boolean;
-  verbose?: boolean;
-  shipped?: ShippedTimeline;
+  shipped?: ShippedMatrix;
 }): Record<string, unknown> {
   return {
     year: args.year,
@@ -206,8 +184,7 @@ export function toReportJson(args: {
     evidence: args.evidence,
     aiUsed: args.aiUsed,
     model: args.model,
-    verbose: args.verbose ?? false,
-    ...(args.verbose ? { shipped: args.shipped ?? { entries: [] } } : {}),
+    shipped: args.shipped ?? emptyShippedMatrix(),
     generatedAt: new Date().toISOString(),
   };
 }

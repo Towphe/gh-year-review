@@ -1,12 +1,5 @@
 import { ChatOpenAI } from "@langchain/openai";
-import {
-  FindingsSchema,
-  ShippedSummarySchema,
-  type EvidenceItem,
-  type Findings,
-  type ShippedModelGroup,
-  type ShippedSummary,
-} from "../models.js";
+import { FindingsSchema, type EvidenceItem, type Findings } from "../models.js";
 import { OPENROUTER_BASE_URL } from "../config.js";
 import type { YearMetrics } from "./metrics.js";
 
@@ -46,34 +39,13 @@ const FINDINGS_JSON_SCHEMA = {
  * IDs are checked against the pack, and failures fall back to deterministic
  * findings in the caller.
  */
-const SHIPPED_JSON_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["entries"],
-  properties: {
-    entries: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["month", "repository", "description", "prIds"],
-        properties: {
-          month: { type: "string" },
-          repository: { type: "string" },
-          description: { type: "string" },
-          prIds: { type: "array", items: { type: "string" } },
-        },
-      },
-    },
-  },
-} as const;
 
 export class OpenRouterAnalyzer {
   private readonly model;
 
   constructor(
-    private readonly apiKey: string,
-    private readonly modelId: string,
+    apiKey: string,
+    modelId: string,
     private readonly progress: (m: string) => void = () => {},
     private readonly allowPrivateText: boolean = false,
   ) {
@@ -138,76 +110,6 @@ export class OpenRouterAnalyzer {
     throw lastError instanceof Error ? lastError : new Error("OpenRouter analysis failed");
   }
 
-  /**
-   * Summarize related shipped PRs per month/repo group (--verbose only).
-   * Input groups are already aliased/ref'd by buildModelGroups(); the model
-   * returns descriptions + refs, and the caller validates refs against the
-   * local groups before anything reaches the report. Parse/schema failures
-   * get one corrective retry with the error appended; the caller additionally
-   * retries once when every returned entry fails ref validation, and falls
-   * back to deterministic summaries on any ultimate failure.
-   */
-  async summarizeShipped(
-    groups: ShippedModelGroup[],
-    opts: { correction?: string } = {},
-  ): Promise<ShippedSummary> {
-    const model = new ChatOpenAI({
-      apiKey: this.apiKey,
-      model: this.modelId,
-      temperature: 0.2,
-      maxTokens: 4000,
-      configuration: { baseURL: OPENROUTER_BASE_URL },
-      modelKwargs: {
-        response_format: {
-          type: "json_schema",
-          json_schema: { name: "shipped_summary", strict: true, schema: SHIPPED_JSON_SCHEMA },
-        },
-        provider: { require_parameters: true, data_collection: "deny" },
-      },
-    });
-    this.progress("Summarizing what you shipped (OpenRouter)…");
-    const basePrompt = [
-      "Summarize what was shipped, grouping related pull requests into themes.",
-      "Input is grouped by merge month and repository (repo-N aliases). Each PR has a ref like p12.",
-      "",
-      JSON.stringify(groups, null, 2),
-      "",
-      "Instructions:",
-      "- One entry per theme. Related PRs (same feature/fix/thread of work) SHOULD be combined into a single entry instead of one entry per PR.",
-      "- description: one or two general sentences on what shipped in this theme; mention roughly how many PRs it covers.",
-      "- month and repository must exactly match the group each PR belongs to.",
-      "- prIds: the refs of the PRs in this theme. Use each ref at most once across all entries, and only refs from the same month/repository group. Split a large group into several theme entries rather than one entry with hundreds of refs.",
-      "- Return ONLY JSON matching the schema.",
-      ...(opts.correction ? ["", "## Correction required", opts.correction] : []),
-    ].join("\n");
-
-    let prompt = basePrompt;
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const res = await model.invoke([
-          {
-            role: "system",
-            content:
-              "You summarize merged pull requests into a concise shipped-work timeline. " +
-              "Use only the PRs provided, group related ones, and reference them by their ref ids.",
-          },
-          { role: "user", content: prompt },
-        ]);
-        const text = typeof res.content === "string" ? res.content : JSON.stringify(res.content);
-        return ShippedSummarySchema.parse(JSON.parse(extractJson(text)));
-      } catch (err) {
-        lastError = err;
-        const msg = err instanceof Error ? err.message.slice(0, 600) : String(err);
-        this.progress(`Shipped summarization attempt ${attempt + 1} failed: ${msg.slice(0, 200)}`);
-        prompt =
-          `${basePrompt}\n\n## Correction required\n` +
-          `Your previous response failed validation with this error:\n${msg}\n` +
-          `Return ONLY corrected JSON matching the schema, using only refs from the input groups.`;
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error("Shipped summarization failed");
-  }
 }
 
 function extractJson(text: string): string {

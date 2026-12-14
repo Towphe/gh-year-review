@@ -14,11 +14,8 @@ flowchart TD
     E --> F["Sweep expired cache entries"]
     F --> G["Collect GitHub activity<br/>GraphQL contributions + REST commits"]
     G --> H["Compute deterministic metrics<br/>Build evidence pack"]
-    H --> S{"--verbose?"}
-    S -- "Yes" --> S2["Summarize shipped PRs by merge month + repo<br/>AI grouping where eligible, deterministic otherwise"]
-    S -- "No" --> I
-    S2 --> I
-    I{"AI enabled and sufficient activity?"}
+    H --> S["Build shipped matrix<br/>merged PRs by month x repository (local)"]
+    S --> I{"AI enabled and sufficient activity?"}
     I -- "No" --> J["Generate deterministic findings"]
     I -- "Yes" --> K["Sanitize metrics and evidence<br/>Alias repos, strip URLs, exclude private text"]
     K --> L["OpenRouter / DeepSeek<br/>Structured JSON findings"]
@@ -70,7 +67,6 @@ Outputs land in `reports/<year>/gh-year-review.md` and `.json`, written with own
 | `--model <id>` | OpenRouter model override |
 | `--no-ai` | Deterministic findings only, no OpenRouter call |
 | `--allow-private-text` | Also send private-repo text snippets to the model (default: metrics + public/redacted samples only) |
-| `--verbose` | Add a “What you shipped” section: merged PRs grouped by month and repository, with related PRs summarized together |
 | `--no-cache` / `--refresh` | Skip the local response cache |
 | `--clear-cache` | Delete all cached API responses and exit |
 
@@ -126,18 +122,10 @@ GitHub API responses are cached locally for 24 hours (`~/.cache/gh-year-review`,
 Reviewer-feedback themes (tests, error handling, naming, docs…) are labelled as
 *what reviewers raised*, not as proven repeated errors.
 
-With `--verbose`, the report gains a **“What you shipped”** section: PRs merged in
-each month, grouped by repository, with related PRs summarized together rather than
-listed individually. Month and repository are decided locally; the model only
-describes the groups (referencing PRs by opaque refs that are validated back to the
-local groups). Private repositories are summarized locally by default and only sent
-to the model with `--allow-private-text`; any failure falls back to deterministic
-local summaries. The section carries a disclaimer defining “shipped” as merged
-(by merged date) and stating how the grouping was produced, and the coverage
-section explains why any group used deterministic summaries instead of AI
-(private-content exclusion, thin activity, a single over-budget group, or provider/validation
-failure — invalid AI responses get one corrective retry first). Large years are
-summarized in multiple under-budget chunks rather than losing AI entirely.
+Every report includes a **“What you shipped”** matrix: merged-PR counts per
+repository (rows) and month (columns), computed locally with no LLM involvement —
+the matrix is never sent to the model. (`--allow-private-text` applies only to the
+separate findings analysis above.)
 
 ## FAQ
 
@@ -213,11 +201,11 @@ detail — don't commit or share them without review. API responses are cached f
 responses containing private repositories are never persisted). Delete the cache
 anytime with `gh-year-review --clear-cache`.
 
-### What does “shipped” mean in `--verbose` mode?
+### What does “shipped” mean?
 
-Pull requests **merged** during each month (by merged date), grouped by month and
-repository, with related PRs summarized together instead of listed individually.
-Open and closed-unmerged PRs are excluded.
+The “What you shipped” matrix counts pull requests **merged** during each month
+(by merged date), per repository. Open and closed-unmerged PRs are excluded.
+The matrix is computed locally — no summarization, no model call.
 
 ### Why is some of my activity missing?
 
