@@ -93,8 +93,16 @@ async function main() {
     .option("--allow-private-text", "Allow private-repo free text (snippets) in the AI payload. By default only metrics + public/redacted samples are sent.")
     .option("--no-cache", "Do not read or write the local API-response cache")
     .option("--refresh", "Ignore cached responses for this run")
+    .option("--clear-cache", "Delete all cached GitHub API responses and exit (no token needed)")
     .action(async (positionalYear: number | undefined, opts: Record<string, any>) => {
       const year = opts.year ?? positionalYear ?? new Date().getUTCFullYear();
+
+      if (opts.clearCache) {
+        const cacheDir = new FileCache({ enabled: true });
+        const removed = await cacheDir.clear();
+        console.log(`Cleared ${removed} cached response(s).`);
+        return;
+      }
 
       let token = process.env.GITHUB_TOKEN ?? "";
       if (!token) {
@@ -135,6 +143,7 @@ async function main() {
       }
 
       const cache = new FileCache({ enabled: config.useCache });
+      if (config.useCache) await cache.cleanupExpired(); // sweep stale entries at startup
       const client = new GitHubClient(token, { cache, fingerprint: config.tokenFingerprint });
       const collector = new GitHubCollector(client, progress);
       // Analyzer + key are constructed here, outside graph state.

@@ -19,6 +19,22 @@ export class GitHubApiError extends Error {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Responses containing private repositories must not be persisted to the
+ * on-disk cache at all. All of our GraphQL queries select
+ * `repository.isPrivate`, so a serialized `"isPrivate":true` anywhere in the
+ * payload is a reliable (if blunt) detector. REST responses carry no such
+ * flag — callers there mark the cache seed with a `private:` prefix instead
+ * (see collector commit fetches).
+ */
+function containsPrivateRepo(value: unknown): boolean {
+  try {
+    return JSON.stringify(value)?.includes('"isPrivate":true') ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export interface GitHubClientLike {
   graphql<T>(query: string, variables: Record<string, unknown>, cacheSeed: string): Promise<T>;
   rest<T>(path: string, cacheSeed: string): Promise<T>;
@@ -29,7 +45,8 @@ export interface GitHubClientLike {
  * Minimal GitHub transport built on fetch:
  * - bounded retries with backoff on 5xx / timeouts / secondary rate limits,
  * - honours `Retry-After`,
- * - optional on-disk cache of sanitized responses (no token persisted).
+ * - optional on-disk cache of *public* responses only (private-repo payloads
+ *   and `private:`-seeded REST calls are never persisted; no token persisted).
  *
  * Deliberately sequential/paginated rather than parallel-blasted: GraphQL
  * queries with nested connections are expensive and GitHub enforces
@@ -136,7 +153,7 @@ export class GitHubClient implements GitHubClientLike {
       // Partial data is still useful (e.g. one nested field timed out).
       if (json.data) {
         (json as any).__partialErrors = messages;
-        if (cache?.enabled) await cache.set(seed, json.data);
+        if (cache?.enabled && !containsPrivateRepo(json.data)) await cache.set(seed, json.data);
         return json.data as T;
       }
       if (/Resource not accessible|permission|scope/i.test(messages)) {
@@ -150,15 +167,17 @@ export class GitHubClient implements GitHubClientLike {
     if (!res.ok) {
       throw new GitHubApiError(`GitHub GraphQL HTTP ${res.status}: ${text.slice(0, 300)}`, res.status);
     }
-    if (cache?.enabled) await cache.set(seed, json.data);
+    if (cache?.enabled && !containsPrivateRepo(json.data)) await cache.set(seed, json.data);
     return json.data as T;
   }
 
   async rest<T>(path: string, cacheSeed: string): Promise<T> {
     const cache = this.opts.cache;
+    // `private:`-prefixed seeds (known-private repos) bypass the cache entirely.
+    const cacheable = cache?.enabled && !cacheSeed.startsWith("private:");
     const seed = hashSeed(this.opts.fingerprint ?? "", "rest", path, cacheSeed);
-    if (cache?.enabled) {
-      const hit = await cache.get<T>(seed);
+    if (cacheable) {
+      const hit = await cache!.get<T>(seed);
       if (hit) return hit;
     }
     const res = await this.requestWithRetry(
@@ -178,7 +197,7 @@ export class GitHubClient implements GitHubClientLike {
     }
     const json = (await res.json()) as T;
     if (!res.ok) throw new GitHubApiError(`GitHub REST HTTP ${res.status}: ${path}`, res.status);
-    if (cache?.enabled) await cache.set(seed, json);
+    if (cacheable && !containsPrivateRepo(json)) await cache!.set(seed, json);
     return json;
   }
 }

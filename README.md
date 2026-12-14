@@ -51,6 +51,7 @@ Outputs land in `reports/<year>/gh-year-review.md` and `.json`, written with own
 | `--no-ai` | Deterministic findings only, no OpenRouter call |
 | `--allow-private-text` | Also send private-repo text snippets to the model (default: metrics + public/redacted samples only) |
 | `--no-cache` / `--refresh` | Skip the local response cache |
+| `--clear-cache` | Delete all cached API responses and exit |
 
 ## How data is collected (GitHub API assessment)
 
@@ -96,6 +97,8 @@ snippets are truncated, and private-repo free text is excluded unless
 `--allow-private-text` is passed. Findings are JSON-Schema structured output,
 Zod-validated, and any finding citing an unknown evidence ID is dropped/downgraded.
 If the model call fails twice, deterministic findings are used instead.
+
+GitHub API responses are cached locally for 24 hours (`~/.cache/gh-year-review`, owner-only permissions; expired entries are deleted, and `--clear-cache` removes everything). Responses containing private repositories are never persisted to the cache.
 
 Reviewer-feedback themes (tests, error handling, naming, docs…) are labelled as
 *what reviewers raised*, not as proven repeated errors.

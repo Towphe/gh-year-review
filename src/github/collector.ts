@@ -356,7 +356,8 @@ export class GitHubCollector {
           });
           const items: any[] = await this.client.rest(
             `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/commits?${qs}`,
-            `commits:${repo.nameWithOwner}:${page}`,
+            // `private:` prefix = never persist these responses to the on-disk cache.
+            `${repo.isPrivate ? "private:" : ""}commits:${repo.nameWithOwner}:${page}`,
           );
           if (!Array.isArray(items) || items.length === 0) break;
           for (const c of items) {
