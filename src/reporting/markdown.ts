@@ -18,7 +18,7 @@ function timeToMergeChartLines(metrics: YearMetrics, chartFormat: ChartFormat): 
   lines.push("## Time to merge distribution");
   lines.push("");
   lines.push(
-    `_Elapsed time from PR creation to merge (n=${t.sample} merged PRs with valid timestamps). Median ${formatHours(t.medianHours)} · p90 ${formatHours(t.p90Hours)}. Buckets: <1h, 1–<4h, 4–<24h, 1–<3d, 3–<7d, 7–<30d, ≥30d._`,
+    `_Elapsed time from PR creation to merge (n=${t.sample} merged PRs with valid timestamps). Median ${formatHours(t.medianHours)} · p90 ${formatHours(t.p90Hours)}. Buckets: <1h, 1–<4h, 4–<24h, 1–<3d, 3–<7d, 7–<15d, 15–<30d, ≥30d._`,
   );
   lines.push("");
   if (t.sample === 0 || t.buckets.length === 0) {

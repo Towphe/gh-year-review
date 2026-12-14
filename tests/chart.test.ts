@@ -39,14 +39,14 @@ function mergedAfterHours(id: string, n: number, hours: number): PullRequestActi
 describe("time-to-merge buckets", () => {
   it("assigns exact boundary hours to the upper bucket", () => {
     // 0.5h -> <1h; 1h,3.9h -> 1-<4h; 4h,23h -> 4-<24h; 24h,71h -> 1-<3d;
-    // 72h,167h -> 3-<7d; 168h,719h -> 7-<30d; 720h -> >=30d
-    const hours = [0.5, 1, 3.9, 4, 23, 24, 71, 72, 167, 168, 719, 720];
+    // 72h,167h -> 3-<7d; 168h,359h -> 7-<15d; 360h,719h -> 15-<30d; 720h -> >=30d
+    const hours = [0.5, 1, 3.9, 4, 23, 24, 71, 72, 167, 168, 359, 360, 719, 720];
     const activity = fakeActivity({
       pullRequests: hours.map((h, i) => mergedAfterHours(`P${i}`, i + 1, h)),
     });
     const m = computeMetrics(activity);
     expect(m.timeToMerge.sample).toBe(hours.length);
-    expect(m.timeToMerge.buckets.map((b) => b.count)).toEqual([1, 2, 2, 2, 2, 2, 1]);
+    expect(m.timeToMerge.buckets.map((b) => b.count)).toEqual([1, 2, 2, 2, 2, 2, 2, 1]);
     expect(m.timeToMerge.buckets.reduce((s, b) => s + b.count, 0)).toBe(m.timeToMerge.sample);
     expect(m.timeToMerge.buckets.map((b) => b.label)).toEqual([
       "<1h",
@@ -54,7 +54,8 @@ describe("time-to-merge buckets", () => {
       "4–<24h",
       "1–<3d",
       "3–<7d",
-      "7–<30d",
+      "7–<15d",
+      "15–<30d",
       "≥30d",
     ]);
   });
@@ -71,13 +72,13 @@ describe("time-to-merge buckets", () => {
     });
     const m = computeMetrics(activity);
     expect(m.timeToMerge.sample).toBe(1);
-    expect(m.timeToMerge.buckets.map((b) => b.count)).toEqual([0, 1, 0, 0, 0, 0, 0]);
+    expect(m.timeToMerge.buckets.map((b) => b.count)).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
   });
 
   it("returns zero buckets for empty activity", () => {
     const m = computeMetrics(fakeActivity({ pullRequests: [] }));
     expect(m.timeToMerge.sample).toBe(0);
-    expect(m.timeToMerge.buckets).toHaveLength(7);
+    expect(m.timeToMerge.buckets).toHaveLength(8);
     expect(m.timeToMerge.buckets.every((b) => b.count === 0)).toBe(true);
   });
 });
@@ -100,7 +101,9 @@ describe("chart rendering", () => {
     expect(md).toContain("```mermaid");
     expect(md).toContain("xychart-beta");
     // Fixture PR1 merged exactly 24h after creation -> 1-<3d bucket (index 3).
-    expect(md).toContain("bar [0, 0, 0, 1, 0, 0, 0]");
+    expect(md).toContain("bar [0, 0, 0, 1, 0, 0, 0, 0]");
+    expect(md).toContain('"7-15d"');
+    expect(md).toContain('"15-30d"');
     expect(md).toContain('y-axis "Merged PRs" 0 --> 1');
     expect(md).not.toContain("█");
     expect(md.indexOf("## Time to merge distribution")).toBeGreaterThan(md.indexOf("## What you shipped"));
@@ -112,6 +115,8 @@ describe("chart rendering", () => {
     expect(md).not.toContain("```mermaid");
     expect(md).toContain("█");
     expect(md).toContain("1–<3d");
+    expect(md).toContain("7–<15d");
+    expect(md).toContain("15–<30d");
     expect(md).toContain("1 (100.0%)");
     expect(md).toContain("0 (0.0%)");
   });

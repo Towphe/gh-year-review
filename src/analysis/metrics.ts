@@ -104,7 +104,8 @@ const TIME_TO_MERGE_BUCKET_DEFS: { label: string; mermaidLabel: string; maxHours
   { label: "4–<24h", mermaidLabel: "4-24h", maxHours: 24 },
   { label: "1–<3d", mermaidLabel: "1-3d", maxHours: 72 },
   { label: "3–<7d", mermaidLabel: "3-7d", maxHours: 168 },
-  { label: "7–<30d", mermaidLabel: "7-30d", maxHours: 720 },
+  { label: "7–<15d", mermaidLabel: "7-15d", maxHours: 360 },
+  { label: "15–<30d", mermaidLabel: "15-30d", maxHours: 720 },
   { label: "≥30d", mermaidLabel: "30d+", maxHours: null },
 ];
 

@@ -130,7 +130,7 @@ separate findings analysis above.)
 
 Every report also includes a **time-to-merge distribution** chart: merged PRs bucketed
 by elapsed time from creation to merge (`<1h`, `1–<4h`, `4–<24h`, `1–<3d`, `3–<7d`,
-`7–<30d`, `≥30d`), computed from the same sample as the median/p90 in “Year at a
+`7–<15d`, `15–<30d`, `≥30d`), computed from the same sample as the median/p90 in “Year at a
 glance.” It renders as a Mermaid `xychart-beta` bar chart by default; pass
 `--chart-format plain-text` for portable text bars (with counts and percentages) that
 render in any terminal or Markdown viewer. The underlying bucket counts are always
