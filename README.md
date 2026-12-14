@@ -135,6 +135,115 @@ to the model with `--allow-private-text`; any failure falls back to deterministi
 local summaries. The section carries a disclaimer defining “shipped” as merged
 (by merged date) and stating how the grouping was produced.
 
+## FAQ
+
+### Does it pass repository-level information to the LLM?
+
+Yes — but minimized and redacted. The model receives deterministic metrics plus a
+bounded evidence sample, **not** your repositories wholesale:
+
+- Repository names are replaced with aliases (`repo-1`, `repo-2`, …) and URLs are
+  stripped from everything sent to the model.
+- Public PR titles, commit headlines, and short review-comment snippets may be included.
+- Private-repository text is excluded unless you pass `--allow-private-text`.
+- No source code, diffs, or complete repository history is ever sent.
+- Requests are routed only to OpenRouter providers that do not collect prompt data
+  (`data_collection: deny`).
+
+Real repository names appear only in your local report files.
+
+### Does it upload my credentials anywhere?
+
+No — credentials are used only to authenticate with the service that issued them:
+
+- Your **GitHub token** is sent only to GitHub's API (`api.github.com`).
+- Your **OpenRouter key** is sent only to OpenRouter to authenticate analysis requests.
+- Neither credential is sent to the other service, written into reports or logs, or
+  stored in graph/cache state (cache keys use a one-way hash fingerprint only).
+- The GitHub token is read from `GITHUB_TOKEN` or a hidden, non-echoing prompt;
+  the OpenRouter key from `OPENROUTER_API_KEY`.
+
+### How does it work?
+
+1. Resolve your account and the requested year from the GitHub token.
+2. Collect contributions, pull requests, reviews, issues, and commit messages.
+3. Compute all metrics locally (the LLM never does arithmetic or data collection).
+4. Build a bounded, redacted evidence pack with stable IDs.
+5. Generate findings — with OpenRouter when available, deterministic local rules otherwise.
+6. Write Markdown and JSON reports to your machine only.
+
+```mermaid
+flowchart LR
+    A["Run gh-year-review"] --> B["Collect GitHub activity"]
+    B --> C["Compute metrics locally"]
+    C --> D{"AI available?"}
+    D -- "Yes" --> E["Sanitize and analyze with OpenRouter"]
+    D -- "No" --> F["Use deterministic analysis"]
+    E --> G["Validate findings"]
+    F --> H["Write local reports"]
+    G --> H
+```
+
+See the full pipeline diagram at the top of this README.
+
+### Do I need an OpenRouter key?
+
+No. Without `OPENROUTER_API_KEY` (or with `--no-ai`) the tool uses deterministic
+findings only. With a key, DeepSeek V4.1 Flash 1017 (default) provides the narrative
+analysis, subject to your OpenRouter balance/plan pricing.
+
+### Can I review an earlier year?
+
+Yes: `gh-year-review 2024` (or `--year 2024`). The current year is reviewed up to today.
+
+### Does it modify my GitHub account?
+
+No. Only read-only API operations are used — nothing is created, commented on, or changed.
+
+### Where are reports and cached data stored?
+
+Reports go to `reports/<year>/` in the output directory you choose, with owner-only
+permissions (dirs `0700`, files `0600`) because they can contain private activity
+detail — don't commit or share them without review. API responses are cached for
+24 hours in `~/.cache/gh-year-review` (owner-only; expired entries are deleted;
+responses containing private repositories are never persisted). Delete the cache
+anytime with `gh-year-review --clear-cache`.
+
+### What does “shipped” mean in `--verbose` mode?
+
+Pull requests **merged** during each month (by merged date), grouped by month and
+repository, with related PRs summarized together instead of listed individually.
+Open and closed-unmerged PRs are excluded.
+
+### Why is some of my activity missing?
+
+GitHub's contribution rules apply: commits need an account-linked email and a
+default/`gh-pages` branch to count, fork commits may be excluded, and activity in
+repositories your token can't access appears only as restricted counts. Very large
+years are also sampled under safety caps. The report's coverage section states
+exactly what was fetched versus reported.
+
+### Does it support GitHub Enterprise Server?
+
+Not currently — the tool targets `api.github.com` (github.com accounts).
+
+### Can I suggest a feature or report a problem?
+
+Yes! Please open an issue at
+<https://github.com/Towphe/gh-year-review/issues>. Include reproduction steps,
+expected vs. actual behavior, and your OS/Bun/Node versions. **Never paste tokens
+or unredacted private reports/logs into an issue.**
+
+### Can I contribute?
+
+Yes — contributions are welcome via
+[fork](https://github.com/Towphe/gh-year-review/fork):
+
+1. Fork and clone the repository, then `bun install`.
+2. Create a feature branch and make your change (tests and docs appreciated).
+3. Run `bun run typecheck`, `bun run test`, and `bun run build`.
+4. Open a pull request against `Towphe/gh-year-review`.
+
 ## Development
 
 ```bash
