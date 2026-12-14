@@ -187,6 +187,7 @@ async function main() {
         model: final.aiUsed ? config.model : null,
         verbose: config.verbose,
         shipped: shipped ?? { entries: [] },
+        aiUsed: final.aiUsed,
       });
       const json = toReportJson({
         activity,

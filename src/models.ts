@@ -173,7 +173,9 @@ export const ShippedSummaryEntrySchema = z.object({
   month: z.string(),
   repository: z.string(),
   description: z.string().min(1).max(600),
-  prIds: z.array(z.string()).min(1).max(100),
+  // Aligned with the prompt budget in buildModelGroups (≤300 eligible PRs):
+  // a single theme entry may legitimately cover a whole large group.
+  prIds: z.array(z.string()).min(1).max(300),
 });
 export type ShippedSummaryEntry = z.infer<typeof ShippedSummaryEntrySchema>;
 

@@ -154,18 +154,25 @@ export function applyAiEntries(
     const covered = new Set<string>();
     for (const e of summary.entries) {
       if (e.month !== group.month) continue;
-      // The model's repository must be the alias of THIS group.
-      const firstRef = e.prIds[0];
-      const first = firstRef ? refMap.get(firstRef) : undefined;
-      if (!first || first.group !== group) continue;
+      // Atomic validation: EVERY ref must resolve to this group and be
+      // unused, otherwise the whole entry is rejected (its PRs fall back
+      // to deterministic entries). Partial/cross-group acceptance would
+      // attach a description written for other work to this subset.
+      // Duplicate refs within an otherwise-valid entry are deduped.
       const seenInEntry = new Set<string>();
-      const validRefs = e.prIds.filter((ref) => {
-        if (seenInEntry.has(ref)) return false; // duplicate within this entry
+      const validRefs: string[] = [];
+      let entryValid = e.prIds.length > 0;
+      for (const ref of e.prIds) {
+        if (seenInEntry.has(ref)) continue;
         seenInEntry.add(ref);
         const hit = refMap.get(ref);
-        return hit && hit.group === group && !usedRefs.has(ref);
-      });
-      if (validRefs.length === 0) continue;
+        if (!hit || hit.group !== group || usedRefs.has(ref)) {
+          entryValid = false;
+          break;
+        }
+        validRefs.push(ref);
+      }
+      if (!entryValid || validRefs.length === 0) continue;
       validRefs.forEach((r) => usedRefs.add(r));
       const prIds = validRefs.map((r) => refMap.get(r)!.prId);
       prIds.forEach((id) => covered.add(id));

@@ -58,6 +58,17 @@ export interface GraphDeps {
  *
  * Secrets live in the collector/analyzer clients, never in graph state.
  */
+/** Thin-data guard shared by findings analysis and shipped summarization. */
+export function hasSufficientActivity(metrics: YearMetrics | undefined): boolean {
+  if (!metrics) return false;
+  const total =
+    metrics.totals.pullRequestsOpened +
+    metrics.totals.reviewsFetched +
+    metrics.totals.commitMessagesFetched +
+    metrics.totals.issuesOpened;
+  return total >= 10;
+}
+
 export function buildGraph(deps: GraphDeps) {
   const progress = deps.progress ?? (() => {});
 
@@ -86,7 +97,7 @@ export function buildGraph(deps: GraphDeps) {
     // AI summarization is best-effort per group: private groups (by default),
     // oversized inputs, invalid model output, or any failure fall back to
     // deterministic local summaries — never dropped.
-    if (cfg.useAi) {
+    if (cfg.useAi && hasSufficientActivity(state.metrics)) {
       try {
         const analyzer = deps.createAnalyzer ? deps.createAnalyzer(cfg) : null;
         if (analyzer?.summarizeShipped) {
@@ -112,15 +123,9 @@ export function buildGraph(deps: GraphDeps) {
   }
 
   function routeAfterMetrics(state: GraphStateType): "analyze" | "deterministic" {
-    const cfg = state.config;
-    const total =
-      (state.metrics?.totals.pullRequestsOpened ?? 0) +
-      (state.metrics?.totals.reviewsFetched ?? 0) +
-      (state.metrics?.totals.commitMessagesFetched ?? 0) +
-      (state.metrics?.totals.issuesOpened ?? 0);
-    if (!cfg.useAi) return "deterministic";
-    if (total < 10) return "deterministic"; // too thin for meaningful AI commentary
-    return "analyze";
+    if (!state.config.useAi) return "deterministic";
+    // too thin for meaningful AI commentary
+    return hasSufficientActivity(state.metrics) ? "analyze" : "deterministic";
   }
 
   async function analyzeNode(state: GraphStateType) {

@@ -15,7 +15,7 @@ import { buildGraph } from "../src/graph.js";
 import { buildConfig } from "../src/config.js";
 import { GitHubCollector } from "../src/github/collector.js";
 import { fakeActivity } from "./fixtures.js";
-import type { PullRequestActivity } from "../src/models.js";
+import { ShippedSummarySchema, type PullRequestActivity } from "../src/models.js";
 
 function pr(overrides: Partial<PullRequestActivity> & { id: string; number: number }): PullRequestActivity {
   return {
@@ -129,6 +129,43 @@ describe("AI entries validation", () => {
     expect(timeline.entries.filter((e) => e.source === "ai")).toHaveLength(1);
   });
 
+  it("rejects a mixed cross-group entry atomically (no partial acceptance)", () => {
+    const groups = buildShippedGroups([
+      pr({ id: "A", number: 1, repository: "dev/alpha" }),
+      pr({ id: "B", number: 2, repository: "dev/beta" }),
+    ]);
+    const { modelGroups, refMap } = buildModelGroups(groups, { allowPrivateText: false });
+    const alphaRef = modelGroups.find((g) => g.repository === "repo-1")!.prs[0].ref;
+    const betaRef = modelGroups.find((g) => g.repository === "repo-2")!.prs[0].ref;
+    const timeline = applyAiEntries(groups, modelGroups, {
+      entries: [
+        // Month matches alpha, but the entry mixes in beta's ref.
+        { month: "2026-01", repository: "repo-1", description: "mixed entry", prIds: [betaRef, alphaRef] },
+      ],
+    }, refMap);
+    expect(timeline.entries.every((e) => e.source === "deterministic")).toBe(true);
+    expect(timeline.entries.flatMap((e) => e.prIds).sort()).toEqual(["A", "B"]);
+  });
+
+  it("accepts a >100-ref entry (cap aligned to the 300-PR budget)", () => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+      pr({ id: `P${i}`, number: i + 1, title: `Change ${i}` }),
+    );
+    const groups = buildShippedGroups(many);
+    expect(groups[0].prs).toHaveLength(120);
+    const { modelGroups, refMap } = buildModelGroups(groups, { allowPrivateText: false });
+    const refs = modelGroups[0].prs.map((p) => p.ref);
+    // Schema itself must accept the large entry.
+    const parsed = ShippedSummarySchema.parse({
+      entries: [{ month: "2026-01", repository: "repo-1", description: "big theme", prIds: refs }],
+    });
+    expect(parsed.entries[0].prIds).toHaveLength(120);
+    const timeline = applyAiEntries(groups, modelGroups, parsed, refMap);
+    expect(timeline.entries).toHaveLength(1);
+    expect(timeline.entries[0].source).toBe("ai");
+    expect(timeline.entries[0].prIds).toHaveLength(120);
+  });
+
   it("excludes private groups from model input by default, includes them when allowed", () => {
     const groups = buildShippedGroups([
       pr({ id: "P", number: 9, repository: "acme/secret", isPrivate: true, title: "Secret payroll launch" }),
@@ -169,6 +206,40 @@ describe("graph integration (--verbose)", () => {
     expect(result.shipped?.entries).toHaveLength(1);
     expect(result.shipped?.entries[0]).toMatchObject({ month: "2026-01", repository: "dev/alpha", source: "deterministic" });
     expect(timelineMode(result.shipped!)).toBe("deterministic");
+  });
+
+  it("does not call shipped AI below the shared thin-data threshold, does at exactly 10", async () => {
+    let shippedCalls = 0;
+    let analyzeCalls = 0;
+    const stubAnalyzer = () => ({
+      async analyze() {
+        analyzeCalls++;
+        return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+      },
+      async summarizeShipped(groups: any) {
+        shippedCalls++;
+        return { entries: groups.map((g: any) => ({ month: g.month, repository: g.repository, description: "ai", prIds: g.prs.map((p: any) => p.ref) })) };
+      },
+    });
+
+    // Sparse fixture: 2 PRs + 2 reviews + 3 commits + 1 issue = 8 (< 10).
+    const sparseCfg = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    const sparseGraph = buildGraph({ collector: collectorFor(), createAnalyzer: stubAnalyzer });
+    const sparse = await sparseGraph.invoke({ config: sparseCfg, aiUsed: false, warnings: [] });
+    expect(shippedCalls).toBe(0);
+    expect(analyzeCalls).toBe(0);
+    expect(sparse.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
+
+    // Exactly at threshold: 5 commits => total 10.
+    const base = fakeActivity();
+    const atThreshold = {
+      ...base,
+      commits: Array.from({ length: 5 }, (_, i) => ({ ...base.commits[0], sha: `t${i}`, messageHeadline: `feat: ${i}` })),
+    };
+    const cfg10 = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    const graph10 = buildGraph({ collector: collectorFor(atThreshold), createAnalyzer: stubAnalyzer });
+    await graph10.invoke({ config: cfg10, aiUsed: false, warnings: [] });
+    expect(shippedCalls).toBe(1);
   });
 
   it("uses stubbed AI summaries and keeps private groups deterministic", async () => {
@@ -216,13 +287,13 @@ describe("graph integration (--verbose)", () => {
 });
 
 describe("report rendering (--verbose)", () => {
-  function render(verbose: boolean, shipped: any) {
+  function render(verbose: boolean, shipped: any, aiUsed?: boolean) {
     const activity = fakeActivity();
     const metrics = computeMetrics(activity);
     const evidence = buildEvidence(activity, metrics);
     const findings = deterministicFindings(metrics, evidence);
     return {
-      md: renderMarkdown({ activity, metrics, evidence, findings, year: 2026, model: null, verbose, shipped }),
+      md: renderMarkdown({ activity, metrics, evidence, findings, year: 2026, model: null, verbose, shipped, aiUsed }),
       json: toReportJson({ activity, metrics, evidence, findings, year: 2026, model: null, aiUsed: false, verbose, shipped }),
     };
   }
@@ -257,6 +328,28 @@ describe("report rendering (--verbose)", () => {
     const { md } = render(true, timeline);
     expect(md).toContain("Related PRs are grouped and summarized by AI.");
     expect(md).toContain("AI summary here.");
+  });
+
+  it("collapses whitespace/newlines in AI descriptions (no markdown injection)", () => {
+    const timeline = {
+      entries: [
+        {
+          month: "2026-01", repository: "dev/alpha", isPrivate: false,
+          description: "Legit work.\n\n## Injected heading\n![track](https://example.com/pixel.gif)",
+          prIds: ["PR1"], source: "ai" as const,
+        },
+      ],
+    };
+    const { md } = render(true, timeline, true);
+    expect(md).not.toContain("\n## Injected heading");
+    expect(md).toContain("- **dev/alpha** — Legit work. ## Injected heading ![track](https://example.com/pixel.gif)");
+  });
+
+  it("uses deterministic disclaimer wording for an empty timeline when aiUsed is false", () => {
+    const { md } = render(true, { entries: [] }, false);
+    expect(md).toContain("deterministic summaries (AI grouping unavailable or disabled)");
+    expect(md).not.toContain("AI-generated where available");
+    expect(md).toContain("_No pull requests were merged in this period._");
   });
 
   it("uses mixed wording when sources are mixed", () => {

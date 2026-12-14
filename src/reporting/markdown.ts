@@ -41,6 +41,7 @@ export function renderMarkdown(args: {
   generatedAt?: Date;
   verbose?: boolean;
   shipped?: ShippedTimeline;
+  aiUsed?: boolean;
 }): string {
   const { activity, metrics, findings, evidenceByIdFallback } = {
     activity: args.activity,
@@ -101,13 +102,15 @@ export function renderMarkdown(args: {
   if (args.verbose) {
     const shipped: ShippedTimeline = args.shipped ?? { entries: [] };
     const mode = timelineMode(shipped);
+    const deterministicNote =
+      "Related PRs are grouped by month and repository with deterministic summaries (AI grouping unavailable or disabled).";
     const groupingNote =
       mode === "ai"
         ? "Related PRs are grouped and summarized by AI."
         : mode === "mixed"
           ? "Related PRs are grouped by month and repository; summaries are AI-generated where available, with deterministic summaries used otherwise."
-          : mode === "deterministic"
-            ? "Related PRs are grouped by month and repository with deterministic summaries (AI grouping unavailable or disabled)."
+          : mode === "deterministic" || !args.aiUsed
+            ? deterministicNote
             : "Related PRs are grouped by month and repository; summaries are AI-generated where available, with deterministic summaries used otherwise.";
     lines.push("## What you shipped");
     lines.push("");
@@ -126,7 +129,9 @@ export function renderMarkdown(args: {
           lines.push(`### ${currentMonth}`);
           lines.push("");
         }
-        lines.push(`- **${e.repository}** — ${e.description}`);
+        // Collapse whitespace/newlines: model descriptions are untrusted text
+        // and must not inject headings/images into the report structure.
+        lines.push(`- **${e.repository}** — ${e.description.replace(/\s+/g, " ").trim()}`);
       }
       lines.push("");
     }

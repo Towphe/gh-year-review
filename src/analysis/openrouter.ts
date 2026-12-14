@@ -171,7 +171,7 @@ export class OpenRouterAnalyzer {
       "- One entry per theme. Related PRs (same feature/fix/thread of work) SHOULD be combined into a single entry instead of one entry per PR.",
       "- description: one or two general sentences on what shipped in this theme; mention roughly how many PRs it covers.",
       "- month and repository must exactly match the group each PR belongs to.",
-      "- prIds: the refs of the PRs in this theme. Use each ref at most once across all entries, and only refs from the same month/repository group.",
+      "- prIds: the refs of the PRs in this theme. Use each ref at most once across all entries, and only refs from the same month/repository group. Split a large group into several theme entries rather than one entry with hundreds of refs.",
       "- Return ONLY JSON matching the schema.",
     ].join("\n");
     const res = await model.invoke([
