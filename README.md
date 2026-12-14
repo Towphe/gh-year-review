@@ -39,7 +39,7 @@ bun run test
 bun run build
 ```
 
-Outputs land in `reports/<year>/gh-year-review.md` and `.json`.
+Outputs land in `reports/<year>/gh-year-review.md` and `.json`, written with owner-only permissions (dirs `0700`, files `0600`) because they can contain private activity detail — don't commit or share them without review.
 
 ### Options
 

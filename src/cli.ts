@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { createInterface } from "node:readline";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ensurePrivateDir, writePrivateFile } from "./reporting/writePrivate.js";
 import { buildConfig, DEFAULT_MODEL } from "./config.js";
 import { FileCache } from "./cache.js";
 import { GitHubClient } from "./github/client.js";
@@ -186,11 +186,13 @@ async function main() {
       });
 
       const outDir = join(config.outputDir, String(year));
-      await mkdir(outDir, { recursive: true });
+      // Reports contain private activity detail — owner-only permissions.
+      await ensurePrivateDir(config.outputDir);
+      await ensurePrivateDir(outDir);
       const mdPath = join(outDir, "gh-year-review.md");
       const jsonPath = join(outDir, "gh-year-review.json");
-      await writeFile(mdPath, markdown, "utf8");
-      await writeFile(jsonPath, `${JSON.stringify(json, null, 2)}\n`, "utf8");
+      await writePrivateFile(mdPath, markdown);
+      await writePrivateFile(jsonPath, `${JSON.stringify(json, null, 2)}\n`);
 
       const t = metrics.totals;
       console.log("");
