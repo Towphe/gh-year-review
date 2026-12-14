@@ -14,7 +14,11 @@ flowchart TD
     E --> F["Sweep expired cache entries"]
     F --> G["Collect GitHub activity<br/>GraphQL contributions + REST commits"]
     G --> H["Compute deterministic metrics<br/>Build evidence pack"]
-    H --> I{"AI enabled and sufficient activity?"}
+    H --> S{"--verbose?"}
+    S -- "Yes" --> S2["Summarize shipped PRs by merge month + repo<br/>AI grouping where eligible, deterministic otherwise"]
+    S -- "No" --> I
+    S2 --> I
+    I{"AI enabled and sufficient activity?"}
     I -- "No" --> J["Generate deterministic findings"]
     I -- "Yes" --> K["Sanitize metrics and evidence<br/>Alias repos, strip URLs, exclude private text"]
     K --> L["OpenRouter / DeepSeek<br/>Structured JSON findings"]
@@ -66,6 +70,7 @@ Outputs land in `reports/<year>/gh-year-review.md` and `.json`, written with own
 | `--model <id>` | OpenRouter model override |
 | `--no-ai` | Deterministic findings only, no OpenRouter call |
 | `--allow-private-text` | Also send private-repo text snippets to the model (default: metrics + public/redacted samples only) |
+| `--verbose` | Add a “What you shipped” section: merged PRs grouped by month and repository, with related PRs summarized together |
 | `--no-cache` / `--refresh` | Skip the local response cache |
 | `--clear-cache` | Delete all cached API responses and exit |
 
@@ -120,6 +125,15 @@ GitHub API responses are cached locally for 24 hours (`~/.cache/gh-year-review`,
 
 Reviewer-feedback themes (tests, error handling, naming, docs…) are labelled as
 *what reviewers raised*, not as proven repeated errors.
+
+With `--verbose`, the report gains a **“What you shipped”** section: PRs merged in
+each month, grouped by repository, with related PRs summarized together rather than
+listed individually. Month and repository are decided locally; the model only
+describes the groups (referencing PRs by opaque refs that are validated back to the
+local groups). Private repositories are summarized locally by default and only sent
+to the model with `--allow-private-text`; any failure falls back to deterministic
+local summaries. The section carries a disclaimer defining “shipped” as merged
+(by merged date) and stating how the grouping was produced.
 
 ## Development
 

@@ -1,6 +1,7 @@
-import type { EvidenceItem, Findings, Finding } from "../models.js";
+import type { EvidenceItem, Findings, Finding, ShippedTimeline } from "../models.js";
 import type { YearMetrics } from "../analysis/metrics.js";
 import type { CollectedActivity } from "../models.js";
+import { timelineMode } from "../analysis/shipped.js";
 
 const pct = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
 const num = (v: number | null, suffix = "") => (v === null ? "n/a" : `${v}${suffix}`);
@@ -38,6 +39,8 @@ export function renderMarkdown(args: {
   year: number;
   model: string | null;
   generatedAt?: Date;
+  verbose?: boolean;
+  shipped?: ShippedTimeline;
 }): string {
   const { activity, metrics, findings, evidenceByIdFallback } = {
     activity: args.activity,
@@ -95,6 +98,40 @@ export function renderMarkdown(args: {
   }
   lines.push("");
 
+  if (args.verbose) {
+    const shipped: ShippedTimeline = args.shipped ?? { entries: [] };
+    const mode = timelineMode(shipped);
+    const groupingNote =
+      mode === "ai"
+        ? "Related PRs are grouped and summarized by AI."
+        : mode === "mixed"
+          ? "Related PRs are grouped by month and repository; summaries are AI-generated where available, with deterministic summaries used otherwise."
+          : mode === "deterministic"
+            ? "Related PRs are grouped by month and repository with deterministic summaries (AI grouping unavailable or disabled)."
+            : "Related PRs are grouped by month and repository; summaries are AI-generated where available, with deterministic summaries used otherwise.";
+    lines.push("## What you shipped");
+    lines.push("");
+    lines.push(
+      `_Shipped means pull requests merged during each month (by merged date); open and closed-unmerged PRs are excluded. ${groupingNote}_`,
+    );
+    lines.push("");
+    if (shipped.entries.length === 0) {
+      lines.push("_No pull requests were merged in this period._");
+      lines.push("");
+    } else {
+      let currentMonth = "";
+      for (const e of shipped.entries) {
+        if (e.month !== currentMonth) {
+          currentMonth = e.month;
+          lines.push(`### ${currentMonth}`);
+          lines.push("");
+        }
+        lines.push(`- **${e.repository}** — ${e.description}`);
+      }
+      lines.push("");
+    }
+  }
+
   lines.push("## Strengths");
   lines.push("");
   lines.push(...findingList(findings.strengths, evidenceById));
@@ -148,6 +185,8 @@ export function toReportJson(args: {
   year: number;
   model: string | null;
   aiUsed: boolean;
+  verbose?: boolean;
+  shipped?: ShippedTimeline;
 }): Record<string, unknown> {
   return {
     year: args.year,
@@ -159,6 +198,8 @@ export function toReportJson(args: {
     evidence: args.evidence,
     aiUsed: args.aiUsed,
     model: args.model,
+    verbose: args.verbose ?? false,
+    ...(args.verbose ? { shipped: args.shipped ?? { entries: [] } } : {}),
     generatedAt: new Date().toISOString(),
   };
 }

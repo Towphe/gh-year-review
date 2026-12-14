@@ -1,6 +1,19 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import type { AppConfig } from "./config.js";
-import type { CollectedActivity, EvidenceItem, Findings } from "./models.js";
+import type {
+  CollectedActivity,
+  EvidenceItem,
+  Findings,
+  ShippedModelGroup,
+  ShippedSummary,
+  ShippedTimeline,
+} from "./models.js";
+import {
+  applyAiEntries,
+  buildModelGroups,
+  buildShippedGroups,
+  deterministicTimeline,
+} from "./analysis/shipped.js";
 import type { YearMetrics } from "./analysis/metrics.js";
 import { computeMetrics } from "./analysis/metrics.js";
 import { buildEvidence, sanitizeMetricsForModel, toModelPayload } from "./analysis/evidence.js";
@@ -15,6 +28,7 @@ export const GraphState = Annotation.Root({
   metrics: Annotation<YearMetrics | undefined>,
   evidence: Annotation<EvidenceItem[] | undefined>,
   findings: Annotation<Findings | undefined>,
+  shipped: Annotation<ShippedTimeline | undefined>,
   aiUsed: Annotation<boolean>,
   warnings: Annotation<string[]>({
     reducer: (a, b) => [...a, ...b],
@@ -24,9 +38,14 @@ export const GraphState = Annotation.Root({
 
 export type GraphStateType = typeof GraphState.State;
 
+export interface AnalyzerLike {
+  analyze(m: YearMetrics, e: EvidenceItem[]): Promise<Findings>;
+  summarizeShipped?(groups: ShippedModelGroup[]): Promise<ShippedSummary>;
+}
+
 export interface GraphDeps {
   collector: GitHubCollector;
-  createAnalyzer?: (config: AppConfig) => { analyze(m: YearMetrics, e: EvidenceItem[]): Promise<Findings> } | null;
+  createAnalyzer?: (config: AppConfig) => AnalyzerLike | null;
   progress?: (m: string) => void;
 }
 
@@ -56,6 +75,40 @@ export function buildGraph(deps: GraphDeps) {
     const metrics = computeMetrics(state.activity!);
     const evidence = buildEvidence(state.activity!, metrics);
     return { metrics, evidence };
+  }
+
+  async function shippedNode(state: GraphStateType) {
+    const cfg = state.config;
+    if (!cfg.verbose) return { shipped: { entries: [] } as ShippedTimeline };
+    const groups = buildShippedGroups(state.activity!.pullRequests);
+    if (groups.length === 0) return { shipped: { entries: [] } as ShippedTimeline };
+
+    // AI summarization is best-effort per group: private groups (by default),
+    // oversized inputs, invalid model output, or any failure fall back to
+    // deterministic local summaries — never dropped.
+    if (cfg.useAi) {
+      try {
+        const analyzer = deps.createAnalyzer ? deps.createAnalyzer(cfg) : null;
+        if (analyzer?.summarizeShipped) {
+          const { modelGroups, refMap } = buildModelGroups(groups, {
+            allowPrivateText: cfg.allowPrivateText,
+          });
+          if (modelGroups.length > 0) {
+            const summary = await analyzer.summarizeShipped(modelGroups);
+            return { shipped: applyAiEntries(groups, modelGroups, summary, refMap) };
+          }
+        }
+      } catch (err) {
+        progress(
+          `Shipped summarization unavailable (${err instanceof Error ? err.message.slice(0, 160) : String(err)}). Using deterministic summaries.`,
+        );
+        return {
+          shipped: deterministicTimeline(groups),
+          warnings: [`Shipped summarization fell back to deterministic summaries: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`],
+        };
+      }
+    }
+    return { shipped: deterministicTimeline(groups) };
   }
 
   function routeAfterMetrics(state: GraphStateType): "analyze" | "deterministic" {
@@ -111,11 +164,13 @@ export function buildGraph(deps: GraphDeps) {
   const graph = new StateGraph(GraphState)
     .addNode("collect", collectNode)
     .addNode("computeMetrics", metricsNode)
+    .addNode("summarizeShipped", shippedNode)
     .addNode("analyze", analyzeNode)
     .addNode("deterministic", deterministicNode)
     .addEdge(START, "collect")
     .addEdge("collect", "computeMetrics")
-    .addConditionalEdges("computeMetrics", routeAfterMetrics, {
+    .addEdge("computeMetrics", "summarizeShipped")
+    .addConditionalEdges("summarizeShipped", routeAfterMetrics, {
       analyze: "analyze",
       deterministic: "deterministic",
     })

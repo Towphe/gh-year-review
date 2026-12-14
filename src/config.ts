@@ -16,6 +16,7 @@ export interface AppConfig {
   outputDir: string;
   useAi: boolean;
   allowPrivateText: boolean;
+  verbose: boolean;
   useCache: boolean;
   /** short fingerprint so cache keys differ per token without storing it */
   tokenFingerprint: string;
@@ -43,6 +44,7 @@ export function buildConfig(opts: {
   outputDir?: string;
   noAi?: boolean;
   allowPrivateText?: boolean;
+  verbose?: boolean;
   noCache?: boolean;
 }): AppConfig {
   const year = opts.year ?? new Date().getUTCFullYear();
@@ -57,6 +59,7 @@ export function buildConfig(opts: {
     outputDir: opts.outputDir ?? "reports",
     useAi,
     allowPrivateText: opts.allowPrivateText ?? false,
+    verbose: opts.verbose ?? false,
     useCache: !opts.noCache,
     tokenFingerprint: hashSeed("gh-token", opts.githubToken).slice(0, 16),
   };

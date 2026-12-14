@@ -125,6 +125,63 @@ export interface CollectedActivity {
   };
 }
 
+// ---------- Shipped timeline (--verbose) ----------
+
+/** A merged PR, projected for the shipped timeline. */
+export interface ShippedPr {
+  /** GraphQL node id — the stable local reference the model never sees. */
+  id: string;
+  number: number;
+  title: string;
+  url: string;
+  mergedAt: string;
+  lines: number;
+  changedFiles: number;
+  isPrivate: boolean;
+}
+
+/** Merged PRs for one repository in one merge month. Month/repo are always local facts. */
+export interface ShippedGroup {
+  month: string; // YYYY-MM of mergedAt
+  repository: string; // real nameWithOwner (local only)
+  isPrivate: boolean;
+  prs: ShippedPr[];
+}
+
+export interface ShippedEntry {
+  month: string;
+  repository: string;
+  isPrivate: boolean;
+  description: string;
+  /** Node ids of the PRs this entry summarizes. */
+  prIds: string[];
+  source: "ai" | "deterministic";
+}
+
+export interface ShippedTimeline {
+  entries: ShippedEntry[];
+}
+
+/** What the model is allowed to see for one group: aliases + refs, no URLs/node ids. */
+export interface ShippedModelGroup {
+  month: string;
+  repository: string; // alias (repo-N)
+  prs: { ref: string; number: number; title: string; lines: number; changedFiles: number; mergedAt: string }[];
+}
+
+export const ShippedSummaryEntrySchema = z.object({
+  month: z.string(),
+  repository: z.string(),
+  description: z.string().min(1).max(600),
+  prIds: z.array(z.string()).min(1).max(100),
+});
+export type ShippedSummaryEntry = z.infer<typeof ShippedSummaryEntrySchema>;
+
+export const ShippedSummarySchema = z.object({
+  entries: z.array(ShippedSummaryEntrySchema).max(200).default([]),
+});
+export type ShippedSummary = z.infer<typeof ShippedSummarySchema>;
+
 // ---------- Findings (LLM output, Zod-validated) ----------
 
 export const ConfidenceSchema = z.enum(["strong", "emerging", "insufficient"]);

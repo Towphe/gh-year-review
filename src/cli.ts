@@ -91,6 +91,7 @@ async function main() {
     .option("--model <id>", `OpenRouter model id (default: ${DEFAULT_MODEL})`)
     .option("--no-ai", "Skip OpenRouter analysis; use deterministic findings only")
     .option("--allow-private-text", "Allow private-repo free text (snippets) in the AI payload. By default only metrics + public/redacted samples are sent.")
+    .option("--verbose", "Add a 'What you shipped' section: merged PRs grouped by month and repository, with related PRs summarized together")
     .option("--no-cache", "Do not read or write the local API-response cache")
     .option("--refresh", "Ignore cached responses for this run")
     .option("--clear-cache", "Delete all cached GitHub API responses and exit (no token needed)")
@@ -128,6 +129,7 @@ async function main() {
         outputDir: opts.output,
         noAi: opts.ai === false,
         allowPrivateText: Boolean(opts.allowPrivateText),
+        verbose: Boolean(opts.verbose),
         noCache: !cacheEnabled || Boolean(opts.refresh),
       });
 
@@ -169,7 +171,7 @@ async function main() {
         return;
       }
 
-      const { activity, metrics, evidence, findings } = final;
+      const { activity, metrics, evidence, findings, shipped } = final;
       if (!activity || !metrics || !evidence || !findings) {
         console.error("✗ Analysis produced no result.");
         process.exitCode = 1;
@@ -183,6 +185,8 @@ async function main() {
         findings,
         year,
         model: final.aiUsed ? config.model : null,
+        verbose: config.verbose,
+        shipped: shipped ?? { entries: [] },
       });
       const json = toReportJson({
         activity,
@@ -192,6 +196,8 @@ async function main() {
         year,
         model: final.aiUsed ? config.model : null,
         aiUsed: final.aiUsed,
+        verbose: config.verbose,
+        shipped: shipped ?? { entries: [] },
       });
 
       const outDir = join(config.outputDir, String(year));
