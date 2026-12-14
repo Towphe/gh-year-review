@@ -133,7 +133,10 @@ describes the groups (referencing PRs by opaque refs that are validated back to 
 local groups). Private repositories are summarized locally by default and only sent
 to the model with `--allow-private-text`; any failure falls back to deterministic
 local summaries. The section carries a disclaimer defining “shipped” as merged
-(by merged date) and stating how the grouping was produced.
+(by merged date) and stating how the grouping was produced, and the coverage
+section explains why any group used deterministic summaries instead of AI
+(private-content exclusion, thin activity, oversized input, or provider/validation
+failure — invalid AI responses get one corrective retry first).
 
 ## FAQ
 

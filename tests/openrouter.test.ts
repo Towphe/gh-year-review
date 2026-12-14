@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ChatOpenAI } from "@langchain/openai";
 import { OpenRouterAnalyzer } from "../src/analysis/openrouter.js";
 import type { EvidenceItem } from "../src/models.js";
 
@@ -76,5 +77,45 @@ describe("OpenRouterAnalyzer retry", () => {
     expect(prompt).toContain("private-repository");
     expect(prompt).toContain("please document this public API");
     expect(prompt).toContain("acme/public-thing");
+  });
+});
+
+describe("OpenRouterAnalyzer.summarizeShipped retry", () => {
+  it("retries once with the parse error fed back, then succeeds", async () => {
+    const analyzer = new OpenRouterAnalyzer("sk-test", "deepseek/deepseek-v4.1-flash-1017");
+    const prompts: string[] = [];
+    let calls = 0;
+    const spy = vi.spyOn(ChatOpenAI.prototype as any, "invoke").mockImplementation(async (...args: any[]) => {
+      const messages = args[0] as any[];
+      calls++;
+      prompts.push(messages[1].content);
+      if (calls === 1) return { content: "not json at all" };
+      return {
+        content: JSON.stringify({
+          entries: [
+            { month: "2026-11", repository: "repo-1", description: "Equipment ledger fixes.", prIds: ["p1", "p2"] },
+          ],
+        }),
+      };
+    });
+    try {
+      const summary = await analyzer.summarizeShipped([
+        {
+          month: "2026-11",
+          repository: "repo-1",
+          prs: [
+            { ref: "p1", number: 1, title: "Fix equipment ledger totals", lines: 40, changedFiles: 3, mergedAt: "2026-11-02T00:00:00Z" },
+            { ref: "p2", number: 2, title: "Fix ledger export", lines: 25, changedFiles: 2, mergedAt: "2026-11-09T00:00:00Z" },
+          ],
+        },
+      ]);
+      expect(summary.entries).toHaveLength(1);
+      expect(summary.entries[0].description).toBe("Equipment ledger fixes.");
+      expect(calls).toBe(2);
+      expect(prompts[0]).not.toContain("Correction required");
+      expect(prompts[1]).toContain("Correction required");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

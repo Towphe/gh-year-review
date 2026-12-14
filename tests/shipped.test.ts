@@ -229,6 +229,8 @@ describe("graph integration (--verbose)", () => {
     expect(shippedCalls).toBe(0);
     expect(analyzeCalls).toBe(0);
     expect(sparse.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
+    expect(sparse.shipped?.diagnostics?.aiAttempted).toBe(false);
+    expect(sparse.shipped?.diagnostics?.reasons.join(" ")).toContain("below the AI threshold");
 
     // Exactly at threshold: 5 commits => total 10.
     const base = fakeActivity();
@@ -283,6 +285,74 @@ describe("graph integration (--verbose)", () => {
     expect(secret?.source).toBe("deterministic");
     expect(secret?.description).toContain("Secret launch");
     expect(timelineMode(result.shipped!)).toBe("mixed");
+    // The reason is visible, not silent.
+    expect(result.shipped?.diagnostics?.aiAttempted).toBe(true);
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).toContain("private");
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).toContain("--allow-private-text");
+    expect(result.warnings.join(" ")).toContain("private");
+  });
+
+  it("retries once when every AI entry fails ref validation, then succeeds", async () => {
+    const base = fakeActivity();
+    const activity = {
+      ...base,
+      commits: Array.from({ length: 12 }, (_, i) => ({ ...base.commits[0], sha: `r${i}`, messageHeadline: `feat: ${i}` })),
+    };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    let calls = 0;
+    let secondCorrection = "";
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped(groups: any, opts?: any) {
+          calls++;
+          if (calls === 1) {
+            return { entries: [{ month: groups[0].month, repository: groups[0].repository, description: "bad refs", prIds: ["p999"] }] };
+          }
+          secondCorrection = opts?.correction ?? "";
+          return {
+            entries: groups.map((g: any) => ({
+              month: g.month,
+              repository: g.repository,
+              description: "Equipment ledger fixes.",
+              prIds: g.prs.map((p: any) => p.ref),
+            })),
+          };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(calls).toBe(2);
+    expect(secondCorrection).toContain("did not validate");
+    expect(result.shipped?.entries.every((e) => e.source === "ai")).toBe(true);
+    expect(result.shipped?.entries[0].description).toBe("Equipment ledger fixes.");
+  });
+
+  it("falls back deterministically with a recorded reason when the retry also fails validation", async () => {
+    const base = fakeActivity();
+    const activity = {
+      ...base,
+      commits: Array.from({ length: 12 }, (_, i) => ({ ...base.commits[0], sha: `r${i}`, messageHeadline: `feat: ${i}` })),
+    };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped(groups: any) {
+          return { entries: [{ month: groups[0].month, repository: groups[0].repository, description: "bad", prIds: ["p999"] }] };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(result.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).toContain("did not validate after retry");
+    expect(result.warnings.join(" ")).toContain("failed validation after retry");
   });
 });
 
@@ -350,6 +420,17 @@ describe("report rendering (--verbose)", () => {
     expect(md).toContain("deterministic summaries (AI grouping unavailable or disabled)");
     expect(md).not.toContain("AI-generated where available");
     expect(md).toContain("_No pull requests were merged in this period._");
+  });
+
+  it("surfaces shipped fallback reasons in the coverage section", () => {
+    const timeline = {
+      entries: [
+        { month: "2026-01", repository: "dev/alpha", isPrivate: false, description: "AI part.", prIds: ["PR1"], source: "ai" as const },
+      ],
+      diagnostics: { aiAttempted: true, reasons: ["1 private repository group summarized locally — private text is excluded from AI unless --allow-private-text is passed"] },
+    };
+    const { md } = render(true, timeline, true);
+    expect(md).toContain("Shipped summarization: 1 private repository group summarized locally");
   });
 
   it("uses mixed wording when sources are mixed", () => {

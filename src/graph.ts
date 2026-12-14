@@ -40,7 +40,7 @@ export type GraphStateType = typeof GraphState.State;
 
 export interface AnalyzerLike {
   analyze(m: YearMetrics, e: EvidenceItem[]): Promise<Findings>;
-  summarizeShipped?(groups: ShippedModelGroup[]): Promise<ShippedSummary>;
+  summarizeShipped?(groups: ShippedModelGroup[], opts?: { correction?: string }): Promise<ShippedSummary>;
 }
 
 export interface GraphDeps {
@@ -96,30 +96,113 @@ export function buildGraph(deps: GraphDeps) {
 
     // AI summarization is best-effort per group: private groups (by default),
     // oversized inputs, invalid model output, or any failure fall back to
-    // deterministic local summaries — never dropped.
-    if (cfg.useAi && hasSufficientActivity(state.metrics)) {
-      try {
-        const analyzer = deps.createAnalyzer ? deps.createAnalyzer(cfg) : null;
-        if (analyzer?.summarizeShipped) {
-          const { modelGroups, refMap } = buildModelGroups(groups, {
-            allowPrivateText: cfg.allowPrivateText,
-          });
-          if (modelGroups.length > 0) {
-            const summary = await analyzer.summarizeShipped(modelGroups);
-            return { shipped: applyAiEntries(groups, modelGroups, summary, refMap) };
-          }
-        }
-      } catch (err) {
-        progress(
-          `Shipped summarization unavailable (${err instanceof Error ? err.message.slice(0, 160) : String(err)}). Using deterministic summaries.`,
-        );
-        return {
-          shipped: deterministicTimeline(groups),
-          warnings: [`Shipped summarization fell back to deterministic summaries: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`],
-        };
-      }
+    // deterministic local summaries — never dropped. Crucially, *why* a group
+    // fell back is recorded in timeline.diagnostics (and surfaced as warnings
+    // / report coverage lines), so "deterministic wording despite AI being
+    // enabled" is explainable rather than silent.
+    const reasons: string[] = [];
+    const terminalWarnings: string[] = [];
+    let aiAttempted = false;
+    const addReason = (r: string) => {
+      if (!reasons.includes(r)) reasons.push(r);
+    };
+    const finish = (timeline: ShippedTimeline) => ({
+      shipped: {
+        entries: timeline.entries,
+        diagnostics: { aiAttempted, reasons },
+      } as ShippedTimeline,
+      ...(terminalWarnings.length ? { warnings: terminalWarnings } : {}),
+    });
+    const errText = (err: unknown) =>
+      err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200);
+
+    if (!cfg.useAi) return finish(deterministicTimeline(groups));
+
+    if (!hasSufficientActivity(state.metrics)) {
+      addReason("activity below the AI threshold (<10 items); shipped summaries are deterministic");
+      return finish(deterministicTimeline(groups));
     }
-    return { shipped: deterministicTimeline(groups) };
+
+    const privateGroups = groups.filter((g) => g.isPrivate && !cfg.allowPrivateText);
+    if (privateGroups.length > 0) {
+      addReason(
+        `${privateGroups.length} private repositor${privateGroups.length === 1 ? "y group" : "y groups"} summarized locally — private text is excluded from AI unless --allow-private-text is passed`,
+      );
+      terminalWarnings.push(
+        `Shipped: ${privateGroups.length} private group(s) used deterministic summaries (private text excluded from AI; pass --allow-private-text to include them).`,
+      );
+    }
+
+    const eligible = groups.filter((g) => !g.isPrivate || cfg.allowPrivateText);
+    const eligiblePrs = eligible.reduce((s, g) => s + g.prs.length, 0);
+    if (eligible.length > 60 || eligiblePrs > 300) {
+      addReason("shipped input exceeds the AI budget (>60 groups or >300 PRs); deterministic summaries used");
+      return finish(deterministicTimeline(groups));
+    }
+    if (eligible.length === 0) {
+      // Everything shipped was private and excluded above — reason recorded.
+      return finish(deterministicTimeline(groups));
+    }
+
+    try {
+      const analyzer = deps.createAnalyzer ? deps.createAnalyzer(cfg) : null;
+      if (!analyzer?.summarizeShipped) {
+        addReason("AI analyzer unavailable for shipped summarization; deterministic summaries used");
+        return finish(deterministicTimeline(groups));
+      }
+      const { modelGroups, refMap } = buildModelGroups(groups, {
+        allowPrivateText: cfg.allowPrivateText,
+      });
+      if (modelGroups.length === 0) return finish(deterministicTimeline(groups));
+
+      aiAttempted = true;
+      let summary = await analyzer.summarizeShipped(modelGroups);
+      let timeline = applyAiEntries(groups, modelGroups, summary, refMap);
+
+      // If the model returned entries but every one failed ref/group
+      // validation, retry once with that fact fed back before giving up.
+      const hasAiEntries = (t: ShippedTimeline) => t.entries.some((e) => e.source === "ai");
+      if (!hasAiEntries(timeline) && summary.entries.length > 0) {
+        try {
+          const retrySummary = await analyzer.summarizeShipped(modelGroups, {
+            correction:
+              "Your previous response's prIds did not validate: every ref must exist in the input groups, belong to the entry's own month/repository group, and be used at most once. Return corrected entries using only valid refs from the matching group.",
+          });
+          const retryTimeline = applyAiEntries(groups, modelGroups, retrySummary, refMap);
+          if (hasAiEntries(retryTimeline)) {
+            timeline = retryTimeline;
+            summary = retrySummary;
+          } else {
+            addReason("AI shipped response did not validate after retry; deterministic summaries used for uncovered PRs");
+            terminalWarnings.push(
+              "Shipped: AI grouping response failed validation after retry; deterministic summaries used where uncovered.",
+            );
+          }
+        } catch (retryErr) {
+          addReason(`AI shipped summarization failed: ${errText(retryErr)}`);
+          terminalWarnings.push(
+            `Shipped summarization fell back to deterministic summaries: ${errText(retryErr)}`,
+          );
+          return finish(deterministicTimeline(groups));
+        }
+      }
+
+      // Partial coverage: eligible groups with deterministic entries that the
+      // model simply didn't cover (or whose entries were rejected).
+      const eligibleKeys = new Set(eligible.map((g) => `${g.month}\u0000${g.repository}`));
+      const partialDeterministic = timeline.entries.some(
+        (e) => e.source === "deterministic" && eligibleKeys.has(`${e.month}\u0000${e.repository}`),
+      );
+      if (partialDeterministic && hasAiEntries(timeline)) {
+        addReason("some PRs were not covered by valid AI entries and used deterministic summaries");
+      }
+      return finish(timeline);
+    } catch (err) {
+      progress(`Shipped summarization unavailable (${errText(err)}). Using deterministic summaries.`);
+      addReason(`AI shipped summarization failed: ${errText(err)}`);
+      terminalWarnings.push(`Shipped summarization fell back to deterministic summaries: ${errText(err)}`);
+      return finish(deterministicTimeline(groups));
+    }
   }
 
   function routeAfterMetrics(state: GraphStateType): "analyze" | "deterministic" {

@@ -160,6 +160,15 @@ export interface ShippedEntry {
 
 export interface ShippedTimeline {
   entries: ShippedEntry[];
+  /**
+   * Why some/all groups used deterministic summaries despite AI being
+   * configured (private exclusion, thin data, oversized input, provider or
+   * validation failure). Surfaced in the report's coverage section.
+   */
+  diagnostics?: {
+    aiAttempted: boolean;
+    reasons: string[];
+  };
 }
 
 /** What the model is allowed to see for one group: aliases + refs, no URLs/node ids. */

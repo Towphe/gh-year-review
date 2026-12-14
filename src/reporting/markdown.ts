@@ -174,6 +174,9 @@ export function renderMarkdown(args: {
   lines.push("- Time-to-merge and size stats are descriptive, not performance scores. CI status is a current snapshot on GitHub and is not used as a historical failure rate.");
   lines.push("- The AI step receives aggregate metrics and redacted, bounded evidence samples — no source diffs, and no private free text unless `--allow-private-text` is set. Your GitHub token is never sent to the model provider.");
   for (const w of m.warnings) lines.push(`- ⚠️ ${w}`);
+  if (args.verbose && args.shipped?.diagnostics?.reasons?.length) {
+    for (const r of args.shipped.diagnostics.reasons) lines.push(`- Shipped summarization: ${r}.`);
+  }
   lines.push("");
   lines.push("---");
   lines.push("");
