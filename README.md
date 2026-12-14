@@ -5,12 +5,28 @@ how you collaborated, your strengths, patterns to watch, opportunities, and risk
 computed from deterministic metrics first, then interpreted by an LLM that must cite
 the evidence it used.
 
-```
-collect (GitHub GraphQL + REST)
-  → compute metrics (local, deterministic)
-  → build evidence pack (stable EV ids, redacted, bounded)
-  → LangGraph: analyze via OpenRouter → validate → render
-                     └─ fallback: deterministic findings
+```mermaid
+flowchart TD
+    A["Developer runs gh-year-review [year]"] --> B{"--clear-cache?"}
+    B -- "Yes" --> C["Delete cached responses"] --> Z["Exit"]
+    B -- "No" --> D["Read GITHUB_TOKEN or hidden prompt<br/>Read OPENROUTER_API_KEY"]
+    D --> E["Build config and API clients<br/>Tokens stay outside LangGraph state"]
+    E --> F["Sweep expired cache entries"]
+    F --> G["Collect GitHub activity<br/>GraphQL contributions + REST commits"]
+    G --> H["Compute deterministic metrics<br/>Build evidence pack"]
+    H --> I{"AI enabled and sufficient activity?"}
+    I -- "No" --> J["Generate deterministic findings"]
+    I -- "Yes" --> K["Sanitize metrics and evidence<br/>Alias repos, strip URLs, exclude private text"]
+    K --> L["OpenRouter / DeepSeek<br/>Structured JSON findings"]
+    L --> M{"Valid schema and evidence IDs?"}
+    M -- "No: first attempt" --> N["Retry with validation error"]
+    N --> L
+    M -- "No: second attempt" --> J
+    M -- "Yes" --> O["Validated AI findings"]
+    J --> P["Render Markdown and JSON"]
+    O --> P
+    P --> Q["Write reports<br/>0700 directories / 0600 files"]
+    Q --> R["Print summary and report paths"]
 ```
 
 Powered by **LangGraph** (`@langchain/langgraph`) and **OpenRouter** with
