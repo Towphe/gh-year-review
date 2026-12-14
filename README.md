@@ -98,6 +98,8 @@ snippets are truncated, and private-repo free text is excluded unless
 Zod-validated, and any finding citing an unknown evidence ID is dropped/downgraded.
 If the model call fails twice, deterministic findings are used instead.
 
+AI requests also restrict OpenRouter routing to providers that do not collect prompt data (`data_collection: deny`); if no such provider is available, analysis falls back to deterministic findings rather than sending prompts to a retaining provider.
+
 GitHub API responses are cached locally for 24 hours (`~/.cache/gh-year-review`, owner-only permissions; expired entries are deleted, and `--clear-cache` removes everything). Responses containing private repositories are never persisted to the cache.
 
 Reviewer-feedback themes (tests, error handling, naming, docs…) are labelled as

@@ -60,10 +60,11 @@ export class OpenRouterAnalyzer {
           json_schema: { name: "year_review_findings", strict: true, schema: FINDINGS_JSON_SCHEMA },
         },
         // Route only to providers that honour ALL requested parameters
-        // (structured outputs included). Do not hard-require data_collection
-        // deny — if no provider qualifies the request fails and we retry
-        // without it (see analyze()).
-        provider: { require_parameters: true },
+        // (structured outputs included) AND do not collect/retain prompt
+        // data. If no provider qualifies, the request fails and the caller
+        // falls back to deterministic findings — we never silently weaken
+        // this policy and send prompts to a retaining provider.
+        provider: { require_parameters: true, data_collection: "deny" },
       },
     });
   }

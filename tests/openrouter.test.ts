@@ -6,6 +6,17 @@ const evidence: EvidenceItem[] = [
   { id: "EV-001", kind: "metric", title: "Merged 3 of 4 closed PRs", isPrivate: false, meta: { key: "pr-merge-rate" } },
 ];
 
+describe("OpenRouterAnalyzer provider policy", () => {
+  it("requires parameters and denies provider data collection", () => {
+    const analyzer: any = new OpenRouterAnalyzer("sk-test", "deepseek/deepseek-v4.1-flash-1017");
+    expect(analyzer.model.modelKwargs.provider).toEqual({
+      require_parameters: true,
+      data_collection: "deny",
+    });
+    expect(analyzer.model.modelKwargs.response_format.json_schema.strict).toBe(true);
+  });
+});
+
 describe("OpenRouterAnalyzer retry", () => {
   it("feeds the validation error back into the retry prompt", async () => {
     const analyzer = new OpenRouterAnalyzer("sk-test", "deepseek/deepseek-v4.1-flash-1017") as any;
