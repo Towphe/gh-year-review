@@ -1,0 +1,47 @@
+{
+  "name": "gh-year-review",
+  "version": "0.1.0",
+  "description": "CLI that turns your GitHub year into an evidence-linked review — activity, trends, strengths, patterns to watch, and opportunities. Powered by LangGraph + OpenRouter (DeepSeek V4.1 Flash 1017).",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "gh-year-review": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "bun run src/cli.ts",
+    "build": "tsup",
+    "start": "bun run dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "tsc --noEmit"
+  },
+  "keywords": [
+    "github",
+    "cli",
+    "langgraph",
+    "openrouter",
+    "year-in-review",
+    "developer-analytics"
+  ],
+  "engines": {
+    "node": ">=22",
+    "bun": ">=1.1"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.0.0",
+    "@langchain/langgraph": "^1.0.0",
+    "@langchain/openai": "^1.0.0",
+    "commander": "^14.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

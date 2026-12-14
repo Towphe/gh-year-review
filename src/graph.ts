@@ -1,0 +1,123 @@
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import type { AppConfig } from "./config.js";
+import type { CollectedActivity, EvidenceItem, Findings } from "./models.js";
+import type { YearMetrics } from "./analysis/metrics.js";
+import { computeMetrics } from "./analysis/metrics.js";
+import { buildEvidence, toModelPayload } from "./analysis/evidence.js";
+import { OpenRouterAnalyzer, deterministicFindings, validateFindings } from "./analysis/openrouter.js";
+import { GitHubCollector } from "./github/collector.js";
+import type { GitHubClientLike } from "./github/client.js";
+import type { GitHubClient } from "./github/client.js";
+
+export const GraphState = Annotation.Root({
+  config: Annotation<AppConfig>,
+  activity: Annotation<CollectedActivity | undefined>,
+  metrics: Annotation<YearMetrics | undefined>,
+  evidence: Annotation<EvidenceItem[] | undefined>,
+  findings: Annotation<Findings | undefined>,
+  aiUsed: Annotation<boolean>,
+  warnings: Annotation<string[]>({
+    reducer: (a, b) => [...a, ...b],
+    default: () => [],
+  }),
+});
+
+export type GraphStateType = typeof GraphState.State;
+
+export interface GraphDeps {
+  collector: GitHubCollector;
+  createAnalyzer?: (config: AppConfig) => { analyze(m: YearMetrics, e: EvidenceItem[]): Promise<Findings> } | null;
+  progress?: (m: string) => void;
+}
+
+/**
+ * Deterministic LangGraph pipeline (not an autonomous multi-agent system):
+ *
+ * authenticate/identity is folded into collection (the summary query
+ * resolves `viewer`), then:
+ *   collect → metrics → evidence → (AI | deterministic fallback) → validate
+ *
+ * Secrets live in the collector/analyzer clients, never in graph state.
+ */
+export function buildGraph(deps: GraphDeps) {
+  const progress = deps.progress ?? (() => {});
+
+  async function collectNode(state: GraphStateType) {
+    progress(`Collecting your ${state.config.year} GitHub activity…`);
+    const activity = await deps.collector.collect(state.config.from, state.config.to);
+    progress(
+      `Collected ${activity.pullRequests.length} PRs, ${activity.reviewsGiven.length} reviews, ${activity.commits.length} commit messages.`,
+    );
+    return { activity };
+  }
+
+  async function metricsNode(state: GraphStateType) {
+    progress("Computing metrics…");
+    const metrics = computeMetrics(state.activity!);
+    const evidence = buildEvidence(state.activity!, metrics);
+    return { metrics, evidence };
+  }
+
+  function routeAfterMetrics(state: GraphStateType): "analyze" | "deterministic" {
+    const cfg = state.config;
+    const total =
+      (state.metrics?.totals.pullRequestsOpened ?? 0) +
+      (state.metrics?.totals.reviewsFetched ?? 0) +
+      (state.metrics?.totals.commitMessagesFetched ?? 0) +
+      (state.metrics?.totals.issuesOpened ?? 0);
+    if (!cfg.useAi) return "deterministic";
+    if (total < 10) return "deterministic"; // too thin for meaningful AI commentary
+    return "analyze";
+  }
+
+  async function analyzeNode(state: GraphStateType) {
+    const cfg = state.config;
+    const metrics = state.metrics!;
+    const evidence = state.evidence!;
+    try {
+      const analyzer = deps.createAnalyzer
+        ? deps.createAnalyzer(cfg)
+        : cfg.openrouterApiKey
+          ? new OpenRouterAnalyzer(cfg.openrouterApiKey, cfg.model, progress)
+          : null;
+      if (!analyzer) throw new Error("OpenRouter analyzer unavailable");
+      const payload = toModelPayload(evidence, state.activity!.profile.login, {
+        allowPrivateText: cfg.allowPrivateText,
+      });
+      const raw = await analyzer.analyze(metrics, payload.evidence);
+      const findings = validateFindings(raw, payload.evidence);
+      return { findings, aiUsed: true };
+    } catch (err) {
+      progress(
+        `AI analysis unavailable (${err instanceof Error ? err.message.slice(0, 160) : String(err)}). Falling back to deterministic findings.`,
+      );
+      return {
+        findings: deterministicFindings(metrics, evidence),
+        aiUsed: false,
+        warnings: [`AI analysis fell back to deterministic findings: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`],
+      };
+    }
+  }
+
+  async function deterministicNode(state: GraphStateType) {
+    return { findings: deterministicFindings(state.metrics!, state.evidence!), aiUsed: false };
+  }
+
+  const graph = new StateGraph(GraphState)
+    .addNode("collect", collectNode)
+    .addNode("computeMetrics", metricsNode)
+    .addNode("analyze", analyzeNode)
+    .addNode("deterministic", deterministicNode)
+    .addEdge(START, "collect")
+    .addEdge("collect", "computeMetrics")
+    .addConditionalEdges("computeMetrics", routeAfterMetrics, {
+      analyze: "analyze",
+      deterministic: "deterministic",
+    })
+    .addEdge("analyze", END)
+    .addEdge("deterministic", END);
+
+  return graph.compile();
+}
+
+export type { GitHubClient, GitHubClientLike };
