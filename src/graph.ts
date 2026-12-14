@@ -120,6 +120,9 @@ export function buildGraph(deps: GraphDeps) {
 
     if (!hasSufficientActivity(state.metrics)) {
       addReason("activity below the AI threshold (<10 items); shipped summaries are deterministic");
+      terminalWarnings.push(
+        "Shipped summaries are deterministic: activity below the AI threshold (<10 items).",
+      );
       return finish(deterministicTimeline(groups));
     }
 
@@ -137,6 +140,9 @@ export function buildGraph(deps: GraphDeps) {
     const eligiblePrs = eligible.reduce((s, g) => s + g.prs.length, 0);
     if (eligible.length > 60 || eligiblePrs > 300) {
       addReason("shipped input exceeds the AI budget (>60 groups or >300 PRs); deterministic summaries used");
+      terminalWarnings.push(
+        "Shipped summaries are deterministic: shipped input exceeds the AI budget (>60 groups or >300 PRs).",
+      );
       return finish(deterministicTimeline(groups));
     }
     if (eligible.length === 0) {
@@ -159,19 +165,28 @@ export function buildGraph(deps: GraphDeps) {
       let summary = await analyzer.summarizeShipped(modelGroups);
       let timeline = applyAiEntries(groups, modelGroups, summary, refMap);
 
-      // If the model returned entries but every one failed ref/group
-      // validation, retry once with that fact fed back before giving up.
+      // If the model produced no usable entries — either an empty entries
+      // list, or every entry failed ref/group validation — retry once with
+      // that fact fed back before giving up. (An empty-but-valid response
+      // previously fell through silently with no diagnostic reason.)
       const hasAiEntries = (t: ShippedTimeline) => t.entries.some((e) => e.source === "ai");
-      if (!hasAiEntries(timeline) && summary.entries.length > 0) {
+      if (!hasAiEntries(timeline)) {
+        const firstWasEmpty = summary.entries.length === 0;
         try {
           const retrySummary = await analyzer.summarizeShipped(modelGroups, {
-            correction:
-              "Your previous response's prIds did not validate: every ref must exist in the input groups, belong to the entry's own month/repository group, and be used at most once. Return corrected entries using only valid refs from the matching group.",
+            correction: firstWasEmpty
+              ? "Your previous response returned no entries. Return at least one entry per month/repository group, using only refs from the supplied groups (each ref at most once, only within its own group)."
+              : "Your previous response's prIds did not validate: every ref must exist in the input groups, belong to the entry's own month/repository group, and be used at most once. Return corrected entries using only valid refs from the matching group.",
           });
           const retryTimeline = applyAiEntries(groups, modelGroups, retrySummary, refMap);
           if (hasAiEntries(retryTimeline)) {
             timeline = retryTimeline;
             summary = retrySummary;
+          } else if (retrySummary.entries.length === 0) {
+            addReason("AI returned no shipped entries after retry; deterministic summaries used");
+            terminalWarnings.push(
+              "Shipped: AI returned no shipped entries after retry; deterministic summaries used.",
+            );
           } else {
             addReason("AI shipped response did not validate after retry; deterministic summaries used for uncovered PRs");
             terminalWarnings.push(

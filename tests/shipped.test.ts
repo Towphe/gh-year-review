@@ -231,6 +231,7 @@ describe("graph integration (--verbose)", () => {
     expect(sparse.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
     expect(sparse.shipped?.diagnostics?.aiAttempted).toBe(false);
     expect(sparse.shipped?.diagnostics?.reasons.join(" ")).toContain("below the AI threshold");
+    expect(sparse.warnings.join(" ")).toContain("below the AI threshold");
 
     // Exactly at threshold: 5 commits => total 10.
     const base = fakeActivity();
@@ -329,6 +330,97 @@ describe("graph integration (--verbose)", () => {
     expect(secondCorrection).toContain("did not validate");
     expect(result.shipped?.entries.every((e) => e.source === "ai")).toBe(true);
     expect(result.shipped?.entries[0].description).toBe("Equipment ledger fixes.");
+  });
+
+  it("retries once when the AI returns an empty entries list, then succeeds", async () => {
+    const base = fakeActivity();
+    const activity = {
+      ...base,
+      commits: Array.from({ length: 12 }, (_, i) => ({ ...base.commits[0], sha: `e${i}`, messageHeadline: `feat: ${i}` })),
+    };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    let calls = 0;
+    let correction = "";
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped(groups: any, opts?: any) {
+          calls++;
+          if (calls === 1) return { entries: [] };
+          correction = opts?.correction ?? "";
+          return {
+            entries: groups.map((g: any) => ({
+              month: g.month,
+              repository: g.repository,
+              description: "Equipment ledger fixes.",
+              prIds: g.prs.map((p: any) => p.ref),
+            })),
+          };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(calls).toBe(2);
+    expect(correction).toContain("returned no entries");
+    expect(result.shipped?.entries.every((e) => e.source === "ai")).toBe(true);
+  });
+
+  it("records a reason when the AI returns no entries even after retry", async () => {
+    const base = fakeActivity();
+    const activity = {
+      ...base,
+      commits: Array.from({ length: 12 }, (_, i) => ({ ...base.commits[0], sha: `e${i}`, messageHeadline: `feat: ${i}` })),
+    };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    let calls = 0;
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped() {
+          calls++;
+          return { entries: [] };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(calls).toBe(2);
+    expect(result.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
+    expect(result.shipped?.diagnostics?.aiAttempted).toBe(true);
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).toContain("AI returned no shipped entries after retry");
+    expect(result.warnings.join(" ")).toContain("AI returned no shipped entries after retry");
+  });
+
+  it("warns on the terminal when shipped input exceeds the AI budget (no AI call)", async () => {
+    const many = Array.from({ length: 310 }, (_, i) =>
+      pr({ id: `B${i}`, number: i + 1, title: `Bulk change ${i}` }),
+    );
+    const base = fakeActivity();
+    const activity = { ...base, pullRequests: many };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    let shippedCalls = 0;
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped() {
+          shippedCalls++;
+          return { entries: [] };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(shippedCalls).toBe(0);
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).toContain("exceeds the AI budget");
+    expect(result.warnings.join(" ")).toContain("exceeds the AI budget");
+    expect(result.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
   });
 
   it("falls back deterministically with a recorded reason when the retry also fails validation", async () => {
