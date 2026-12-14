@@ -3,7 +3,7 @@ import type { AppConfig } from "./config.js";
 import type { CollectedActivity, EvidenceItem, Findings } from "./models.js";
 import type { YearMetrics } from "./analysis/metrics.js";
 import { computeMetrics } from "./analysis/metrics.js";
-import { buildEvidence, toModelPayload } from "./analysis/evidence.js";
+import { buildEvidence, sanitizeMetricsForModel, toModelPayload } from "./analysis/evidence.js";
 import { deterministicFindings, validateFindings } from "./analysis/openrouter.js";
 import { GitHubCollector } from "./github/collector.js";
 import type { GitHubClientLike } from "./github/client.js";
@@ -82,7 +82,14 @@ export function buildGraph(deps: GraphDeps) {
       const payload = toModelPayload(evidence, state.activity!.profile.login, {
         allowPrivateText: cfg.allowPrivateText,
       });
-      const raw = await analyzer.analyze(metrics, payload.evidence);
+      // CRITICAL: the prompt also serializes parts of `metrics` verbatim
+      // (topRepositories, feedbackThemes). Only the sanitized projection may
+      // reach the model — raw metrics still go to deterministic findings
+      // below, which stay local.
+      const modelMetrics = sanitizeMetricsForModel(metrics, payload.repoMap, {
+        allowPrivateText: cfg.allowPrivateText,
+      });
+      const raw = await analyzer.analyze(modelMetrics, payload.evidence);
       const findings = validateFindings(raw, payload.evidence);
       return { findings, aiUsed: true };
     } catch (err) {

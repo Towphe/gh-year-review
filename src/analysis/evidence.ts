@@ -192,3 +192,45 @@ export function toModelPayload(
 
   return { evidence: redacted, repoMap };
 }
+
+/**
+ * Sanitize the *metrics* object before it reaches the model prompt.
+ *
+ * `buildPrompt` serializes selected metric fields verbatim, so fields that
+ * carry raw GitHub strings must be projected here:
+ * - `topRepositories[].repository`: aliased to repo-N (same alias space as
+ *   the evidence payload, so the model sees consistent names).
+ * - `feedbackThemes[].example`: blanked when the example comment came from
+ *   a private PR (unless allowPrivateText), and repo-name-redacted otherwise.
+ *
+ * Returns a structurally complete YearMetrics (counts untouched) so the
+ * analyzer signature stays simple, but callers must pass THIS object — never
+ * raw metrics — to the model. The graph enforces this; buildPrompt also
+ * applies a defense-in-depth projection (see openrouter.ts).
+ */
+export function sanitizeMetricsForModel(
+  metrics: YearMetrics,
+  repoMap: Record<string, string>,
+  opts: { allowPrivateText: boolean },
+): YearMetrics {
+  const alias = (name: string) => {
+    if (!repoMap[name]) repoMap[name] = `repo-${Object.keys(repoMap).length + 1}`;
+    return repoMap[name];
+  };
+  // Pre-alias every repo that appears in metrics so text redaction below
+  // (and the evidence aliases already handed out) stay consistent.
+  for (const r of metrics.topRepositories) alias(r.repository);
+  const redact = (text: string): string => {
+    let out = text;
+    for (const [real, a] of Object.entries(repoMap)) out = out.split(real).join(a);
+    return out;
+  };
+  return {
+    ...metrics,
+    topRepositories: metrics.topRepositories.map((r) => ({ ...r, repository: alias(r.repository) })),
+    feedbackThemes: metrics.feedbackThemes.map((t) => ({
+      ...t,
+      example: t.exampleIsPrivate && !opts.allowPrivateText ? "" : redact(t.example),
+    })),
+  };
+}

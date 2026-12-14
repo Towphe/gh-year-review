@@ -35,4 +35,35 @@ describe("OpenRouterAnalyzer retry", () => {
     expect(prompts[0]).not.toContain("Correction required");
     expect(prompts[1]).toContain("Correction required");
   });
+
+  it("defense-in-depth: raw private metrics never reach the prompt", async () => {
+    const analyzer: any = new OpenRouterAnalyzer("sk-test", "deepseek/deepseek-v4.1-flash-1017", () => {}, false);
+    let prompt = "";
+    analyzer.model = {
+      async invoke(messages: any[]) {
+        prompt = messages[1].content;
+        return {
+          content: JSON.stringify({
+            summary: "ok", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [],
+          }),
+        };
+      },
+    };
+    const rawMetrics: any = {
+      topRepositories: [
+        { repository: "acme/payroll", pullRequests: 5, merged: 4, reviewsGiven: 1, commits: 9, language: "Go", isPrivate: true },
+        { repository: "acme/public-thing", pullRequests: 2, merged: 2, reviewsGiven: 0, commits: 3, language: "Go", isPrivate: false },
+      ],
+      feedbackThemes: [
+        { theme: "tests", count: 3, example: "secret payroll comment text", exampleIsPrivate: true },
+        { theme: "docs", count: 2, example: "please document this public API", exampleIsPrivate: false },
+      ],
+    };
+    await analyzer.analyze(rawMetrics, evidence);
+    expect(prompt).not.toContain("acme/payroll");
+    expect(prompt).not.toContain("secret payroll comment text");
+    expect(prompt).toContain("private-repository");
+    expect(prompt).toContain("please document this public API");
+    expect(prompt).toContain("acme/public-thing");
+  });
 });

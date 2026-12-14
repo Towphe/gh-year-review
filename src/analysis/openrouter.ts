@@ -46,6 +46,7 @@ export class OpenRouterAnalyzer {
     apiKey: string,
     modelId: string,
     private readonly progress: (m: string) => void = () => {},
+    private readonly allowPrivateText: boolean = false,
   ) {
     this.model = new ChatOpenAI({
       apiKey,
@@ -68,7 +69,7 @@ export class OpenRouterAnalyzer {
   }
 
   async analyze(metrics: YearMetrics, evidence: EvidenceItem[]): Promise<Findings> {
-    const basePrompt = buildPrompt(metrics, evidence);
+    const basePrompt = buildPrompt(metrics, evidence, this.allowPrivateText);
     let prompt = basePrompt;
     let lastError: unknown = null;
 
@@ -140,7 +141,24 @@ export function validateFindings(findings: Findings, evidence: EvidenceItem[]): 
   };
 }
 
-function buildPrompt(metrics: YearMetrics, evidence: EvidenceItem[]): string {
+function buildPrompt(
+  metrics: YearMetrics,
+  evidence: EvidenceItem[],
+  allowPrivateText: boolean,
+): string {
+  // Defense in depth: the graph already passes sanitizeMetricsForModel()
+  // output, but if raw metrics ever reach this function, private free text
+  // must still not be serialized into the prompt. Aliased names (repo-N, no
+  // slash) pass through untouched; a real owner/repo name on a private repo
+  // is replaced generically unless private text was explicitly allowed.
+  const safeTopRepositories = metrics.topRepositories?.map((r) =>
+    r.isPrivate && !allowPrivateText && r.repository.includes("/")
+      ? { ...r, repository: "private-repository" }
+      : r,
+  );
+  const safeFeedbackThemes = metrics.feedbackThemes?.map((t) =>
+    t.exampleIsPrivate && !allowPrivateText ? { ...t, example: "" } : t,
+  );
   const evidenceLines = evidence
     .map(
       (e) =>
@@ -162,9 +180,9 @@ function buildPrompt(metrics: YearMetrics, evidence: EvidenceItem[]): string {
         commitHygiene: metrics.commitHygiene,
         monthly: metrics.monthly,
         halves: metrics.halves,
-        topRepositories: metrics.topRepositories,
+        topRepositories: safeTopRepositories,
         languages: metrics.languages,
-        feedbackThemes: metrics.feedbackThemes,
+        feedbackThemes: safeFeedbackThemes,
         coverage: metrics.coverage,
       },
       null,

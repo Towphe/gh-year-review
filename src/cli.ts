@@ -143,7 +143,7 @@ async function main() {
         progress,
         createAnalyzer: (cfg) =>
           cfg.useAi && openrouterApiKey
-            ? new OpenRouterAnalyzer(openrouterApiKey, cfg.model, progress)
+            ? new OpenRouterAnalyzer(openrouterApiKey, cfg.model, progress, cfg.allowPrivateText)
             : null,
       });
 
