@@ -1,6 +1,11 @@
 import { hashSeed } from "./cache.js";
 
 export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+
+/** Markdown chart rendering format for report charts. */
+export type ChartFormat = "mermaid" | "plain-text";
+
+export const CHART_FORMATS: ChartFormat[] = ["mermaid", "plain-text"];
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const GITHUB_API_URL = "https://api.github.com";
 
@@ -17,6 +22,7 @@ export interface AppConfig {
   useAi: boolean;
   allowPrivateText: boolean;
   useCache: boolean;
+  chartFormat: ChartFormat;
   /** short fingerprint so cache keys differ per token without storing it */
   tokenFingerprint: string;
 }
@@ -44,9 +50,14 @@ export function buildConfig(opts: {
   noAi?: boolean;
   allowPrivateText?: boolean;
   noCache?: boolean;
+  chartFormat?: ChartFormat;
 }): AppConfig {
   const year = opts.year ?? new Date().getUTCFullYear();
   validateYear(year);
+  const chartFormat = opts.chartFormat ?? "mermaid";
+  if (!CHART_FORMATS.includes(chartFormat)) {
+    throw new Error(`--chart-format must be one of: ${CHART_FORMATS.join(", ")} (got ${chartFormat}).`);
+  }
   const { from, to } = yearRange(year);
   const useAi = !opts.noAi && Boolean(opts.openrouterApiKey);
   return {
@@ -58,6 +69,7 @@ export function buildConfig(opts: {
     useAi,
     allowPrivateText: opts.allowPrivateText ?? false,
     useCache: !opts.noCache,
+    chartFormat,
     tokenFingerprint: hashSeed("gh-token", opts.githubToken).slice(0, 16),
   };
 }

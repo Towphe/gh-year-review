@@ -51,6 +51,7 @@ export interface YearMetrics {
     sample: number;
     medianHours: number | null;
     p90Hours: number | null;
+    buckets: TimeToMergeBucket[];
   };
   feedbackReceived: {
     totalReviewsReceived: number;
@@ -88,6 +89,36 @@ export interface YearMetrics {
   feedbackThemes: { theme: string; count: number; example: string; exampleIsPrivate: boolean }[];
   coverage: CollectedActivity["coverage"];
   warnings: string[];
+}
+
+/** One fixed time-to-merge distribution bucket (elapsed hours). */
+export interface TimeToMergeBucket {
+  label: string; // human-readable, e.g. "1–<3d"
+  mermaidLabel: string; // parser-safe axis label, e.g. "1-3d"
+  count: number;
+}
+
+const TIME_TO_MERGE_BUCKET_DEFS: { label: string; mermaidLabel: string; maxHours: number | null }[] = [
+  { label: "<1h", mermaidLabel: "Under 1h", maxHours: 1 },
+  { label: "1–<4h", mermaidLabel: "1-4h", maxHours: 4 },
+  { label: "4–<24h", mermaidLabel: "4-24h", maxHours: 24 },
+  { label: "1–<3d", mermaidLabel: "1-3d", maxHours: 72 },
+  { label: "3–<7d", mermaidLabel: "3-7d", maxHours: 168 },
+  { label: "7–<30d", mermaidLabel: "7-30d", maxHours: 720 },
+  { label: "≥30d", mermaidLabel: "30d+", maxHours: null },
+];
+
+export function bucketTimeToMerge(mergeHours: number[]): TimeToMergeBucket[] {
+  const buckets: TimeToMergeBucket[] = TIME_TO_MERGE_BUCKET_DEFS.map((d) => ({
+    label: d.label,
+    mermaidLabel: d.mermaidLabel,
+    count: 0,
+  }));
+  for (const h of mergeHours) {
+    const idx = TIME_TO_MERGE_BUCKET_DEFS.findIndex((d) => d.maxHours === null || h < d.maxHours);
+    buckets[idx === -1 ? buckets.length - 1 : idx].count++;
+  }
+  return buckets;
 }
 
 const FEEDBACK_THEMES: { theme: string; patterns: RegExp[] }[] = [
@@ -314,6 +345,7 @@ export function computeMetrics(input: CollectedActivity): YearMetrics {
       sample: mergeHours.length,
       medianHours: median(mergeHours),
       p90Hours: percentile(mergeHours, 90),
+      buckets: bucketTimeToMerge(mergeHours),
     },
     feedbackReceived: {
       // Connection totals where the collector captured them (nested caps mean

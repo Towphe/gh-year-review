@@ -69,6 +69,7 @@ Outputs land in `reports/<year>/gh-year-review.md` and `.json`, written with own
 | `--allow-private-text` | Also send private-repo text snippets to the model (default: metrics + public/redacted samples only) |
 | `--no-cache` / `--refresh` | Skip the local response cache |
 | `--clear-cache` | Delete all cached API responses and exit |
+| `--chart-format <format>` | Report chart format: `mermaid` (default) or `plain-text` |
 
 ## How data is collected (GitHub API assessment)
 
@@ -126,6 +127,14 @@ Every report includes a **“What you shipped”** matrix: merged-PR counts per
 repository (rows) and month (columns), computed locally with no LLM involvement —
 the matrix is never sent to the model. (`--allow-private-text` applies only to the
 separate findings analysis above.)
+
+Every report also includes a **time-to-merge distribution** chart: merged PRs bucketed
+by elapsed time from creation to merge (`<1h`, `1–<4h`, `4–<24h`, `1–<3d`, `3–<7d`,
+`7–<30d`, `≥30d`), computed from the same sample as the median/p90 in “Year at a
+glance.” It renders as a Mermaid `xychart-beta` bar chart by default; pass
+`--chart-format plain-text` for portable text bars (with counts and percentages) that
+render in any terminal or Markdown viewer. The underlying bucket counts are always
+present in the JSON report under `metrics.timeToMerge.buckets`, regardless of format.
 
 ## FAQ
 

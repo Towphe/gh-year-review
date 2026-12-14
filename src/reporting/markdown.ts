@@ -1,10 +1,57 @@
 import type { EvidenceItem, Findings, Finding, ShippedMatrix } from "../models.js";
 import { emptyShippedMatrix } from "../models.js";
+import type { ChartFormat } from "../config.js";
 import type { YearMetrics } from "../analysis/metrics.js";
 import type { CollectedActivity } from "../models.js";
 
 const pct = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
 const num = (v: number | null, suffix = "") => (v === null ? "n/a" : `${v}${suffix}`);
+
+function formatHours(h: number | null): string {
+  if (h === null) return "n/a";
+  return h < 24 ? `${h.toFixed(1)}h` : `${(h / 24).toFixed(1)}d`;
+}
+
+function timeToMergeChartLines(metrics: YearMetrics, chartFormat: ChartFormat): string[] {
+  const t = metrics.timeToMerge;
+  const lines: string[] = [];
+  lines.push("## Time to merge distribution");
+  lines.push("");
+  lines.push(
+    `_Elapsed time from PR creation to merge (n=${t.sample} merged PRs with valid timestamps). Median ${formatHours(t.medianHours)} · p90 ${formatHours(t.p90Hours)}. Buckets: <1h, 1–<4h, 4–<24h, 1–<3d, 3–<7d, 7–<30d, ≥30d._`,
+  );
+  lines.push("");
+  if (t.sample === 0 || t.buckets.length === 0) {
+    lines.push("_No merged pull requests with valid timestamps in this period._");
+    lines.push("");
+    return lines;
+  }
+  if (chartFormat === "plain-text") {
+    const max = Math.max(1, ...t.buckets.map((b) => b.count));
+    const labelW = Math.max(...t.buckets.map((b) => b.label.length));
+    const barW = 32;
+    lines.push("```text");
+    for (const b of t.buckets) {
+      const barLen = b.count > 0 ? Math.max(1, Math.round((b.count / max) * barW)) : 0;
+      const bar = "█".repeat(barLen).padEnd(barW);
+      const share = t.sample > 0 ? ((b.count / t.sample) * 100).toFixed(1) : "0.0";
+      lines.push(`${b.label.padEnd(labelW)} ${bar} ${b.count} (${share}%)`);
+    }
+    lines.push("```");
+    lines.push("");
+  } else {
+    const max = Math.max(1, ...t.buckets.map((b) => b.count));
+    lines.push("```mermaid");
+    lines.push("xychart-beta");
+    lines.push('    title "Merged pull requests by time to merge"');
+    lines.push(`    x-axis [${t.buckets.map((b) => `"${b.mermaidLabel}"`).join(", ")}]`);
+    lines.push(`    y-axis "Merged PRs" 0 --> ${max}`);
+    lines.push(`    bar [${t.buckets.map((b) => b.count).join(", ")}]`);
+    lines.push("```");
+    lines.push("");
+  }
+  return lines;
+}
 
 function findingList(findings: Finding[], evidenceById: Map<string, EvidenceItem>): string[] {
   if (findings.length === 0) return ["_Insufficient evidence this year — no confident finding._", ""];
@@ -40,6 +87,7 @@ export function renderMarkdown(args: {
   model: string | null;
   generatedAt?: Date;
   shipped?: ShippedMatrix;
+  chartFormat?: ChartFormat;
 }): string {
   const { activity, metrics, findings, evidenceByIdFallback } = {
     activity: args.activity,
@@ -119,6 +167,8 @@ export function renderMarkdown(args: {
     }
   }
 
+  lines.push(...timeToMergeChartLines(m, args.chartFormat ?? "mermaid"));
+
   lines.push("## Strengths");
   lines.push("");
   lines.push(...findingList(findings.strengths, evidenceById));
@@ -173,6 +223,7 @@ export function toReportJson(args: {
   model: string | null;
   aiUsed: boolean;
   shipped?: ShippedMatrix;
+  chartFormat?: ChartFormat;
 }): Record<string, unknown> {
   return {
     year: args.year,
@@ -185,6 +236,7 @@ export function toReportJson(args: {
     aiUsed: args.aiUsed,
     model: args.model,
     shipped: args.shipped ?? emptyShippedMatrix(),
+    chartFormat: args.chartFormat ?? "mermaid",
     generatedAt: new Date().toISOString(),
   };
 }

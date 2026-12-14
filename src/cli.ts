@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { ensurePrivateDir, writePrivateFile } from "./reporting/writePrivate.js";
@@ -95,6 +95,11 @@ async function main() {
     .option("--no-cache", "Do not read or write the local API-response cache")
     .option("--refresh", "Ignore cached responses for this run")
     .option("--clear-cache", "Delete all cached GitHub API responses and exit (no token needed)")
+    .addOption(
+      new Option("--chart-format <format>", "Chart format for report charts (time-to-merge distribution)")
+        .choices(["mermaid", "plain-text"])
+        .default("mermaid"),
+    )
     .action(async (positionalYear: number | undefined, opts: Record<string, any>) => {
       const year = opts.year ?? positionalYear ?? new Date().getUTCFullYear();
 
@@ -130,6 +135,7 @@ async function main() {
         noAi: opts.ai === false,
         allowPrivateText: Boolean(opts.allowPrivateText),
         noCache: !cacheEnabled || Boolean(opts.refresh),
+        chartFormat: opts.chartFormat,
       });
 
       if (!opts.refresh && cacheEnabled) {
@@ -185,6 +191,7 @@ async function main() {
         year,
         model: final.aiUsed ? config.model : null,
         shipped: shipped ?? emptyShippedMatrix(),
+        chartFormat: config.chartFormat,
       });
       const json = toReportJson({
         activity,
@@ -195,6 +202,7 @@ async function main() {
         model: final.aiUsed ? config.model : null,
         aiUsed: final.aiUsed,
         shipped: shipped ?? emptyShippedMatrix(),
+        chartFormat: config.chartFormat,
       });
 
       const outDir = join(config.outputDir, String(year));
