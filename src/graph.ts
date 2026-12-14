@@ -12,7 +12,9 @@ import {
   applyAiEntries,
   buildModelGroups,
   buildShippedGroups,
+  chunkShippedGroups,
   deterministicTimeline,
+  SHIPPED_AI_BUDGET,
 } from "./analysis/shipped.js";
 import type { YearMetrics } from "./analysis/metrics.js";
 import { computeMetrics } from "./analysis/metrics.js";
@@ -137,16 +139,23 @@ export function buildGraph(deps: GraphDeps) {
     }
 
     const eligible = groups.filter((g) => !g.isPrivate || cfg.allowPrivateText);
-    const eligiblePrs = eligible.reduce((s, g) => s + g.prs.length, 0);
-    if (eligible.length > 60 || eligiblePrs > 300) {
-      addReason("shipped input exceeds the AI budget (>60 groups or >300 PRs); deterministic summaries used");
-      terminalWarnings.push(
-        "Shipped summaries are deterministic: shipped input exceeds the AI budget (>60 groups or >300 PRs).",
+    // Chunking: instead of the old all-or-nothing budget (any year with
+    // >60 groups or >300 PRs got ZERO AI groups), partition eligible groups
+    // into under-budget chunks and summarize each chunk with its own call.
+    // Only a single group with >300 PRs cannot fit one call (schema cap is
+    // also 300 refs/entry) — those stay deterministic, with a recorded reason.
+    const overSingleGroup = eligible.filter((g) => g.prs.length > SHIPPED_AI_BUDGET.maxPrs);
+    const aiEligible = eligible.filter((g) => g.prs.length <= SHIPPED_AI_BUDGET.maxPrs);
+    if (overSingleGroup.length > 0) {
+      addReason(
+        `shipped input exceeds the AI budget for ${overSingleGroup.length} group(s) (more than 300 PRs in a single month/repository group); deterministic summaries used for those`,
       );
-      return finish(deterministicTimeline(groups));
+      terminalWarnings.push(
+        "Shipped summaries are deterministic for over-budget group(s): shipped input exceeds the AI budget (>300 PRs in a single month/repository group).",
+      );
     }
-    if (eligible.length === 0) {
-      // Everything shipped was private and excluded above — reason recorded.
+    if (aiEligible.length === 0) {
+      // Everything eligible was over-budget or private-excluded — reasons recorded above.
       return finish(deterministicTimeline(groups));
     }
 
@@ -156,62 +165,79 @@ export function buildGraph(deps: GraphDeps) {
         addReason("AI analyzer unavailable for shipped summarization; deterministic summaries used");
         return finish(deterministicTimeline(groups));
       }
-      const { modelGroups, refMap } = buildModelGroups(groups, {
-        allowPrivateText: cfg.allowPrivateText,
-      });
-      if (modelGroups.length === 0) return finish(deterministicTimeline(groups));
 
-      aiAttempted = true;
-      let summary = await analyzer.summarizeShipped(modelGroups);
-      let timeline = applyAiEntries(groups, modelGroups, summary, refMap);
-
-      // If the model produced no usable entries — either an empty entries
-      // list, or every entry failed ref/group validation — retry once with
-      // that fact fed back before giving up. (An empty-but-valid response
-      // previously fell through silently with no diagnostic reason.)
       const hasAiEntries = (t: ShippedTimeline) => t.entries.some((e) => e.source === "ai");
-      if (!hasAiEntries(timeline)) {
-        const firstWasEmpty = summary.entries.length === 0;
+      const aiEligibleKeys = new Set(aiEligible.map((g) => `${g.month}\u0000${g.repository}`));
+      // Groups never sent to the model (private-excluded, over-single-group)
+      // are summarized deterministically up front.
+      const allEntries = deterministicTimeline(
+        groups.filter((g) => !aiEligibleKeys.has(`${g.month}\u0000${g.repository}`)),
+      ).entries;
+
+      const chunks = chunkShippedGroups(aiEligible, SHIPPED_AI_BUDGET);
+      for (const chunk of chunks) {
+        const { modelGroups, refMap } = buildModelGroups(chunk, {
+          allowPrivateText: cfg.allowPrivateText,
+        });
+        if (modelGroups.length === 0) {
+          allEntries.push(...deterministicTimeline(chunk).entries);
+          continue;
+        }
+        aiAttempted = true;
         try {
-          const retrySummary = await analyzer.summarizeShipped(modelGroups, {
-            correction: firstWasEmpty
-              ? "Your previous response returned no entries. Return at least one entry per month/repository group, using only refs from the supplied groups (each ref at most once, only within its own group)."
-              : "Your previous response's prIds did not validate: every ref must exist in the input groups, belong to the entry's own month/repository group, and be used at most once. Return corrected entries using only valid refs from the matching group.",
-          });
-          const retryTimeline = applyAiEntries(groups, modelGroups, retrySummary, refMap);
-          if (hasAiEntries(retryTimeline)) {
-            timeline = retryTimeline;
-            summary = retrySummary;
-          } else if (retrySummary.entries.length === 0) {
-            addReason("AI returned no shipped entries after retry; deterministic summaries used");
-            terminalWarnings.push(
-              "Shipped: AI returned no shipped entries after retry; deterministic summaries used.",
-            );
-          } else {
-            addReason("AI shipped response did not validate after retry; deterministic summaries used for uncovered PRs");
-            terminalWarnings.push(
-              "Shipped: AI grouping response failed validation after retry; deterministic summaries used where uncovered.",
-            );
+          const summary = await analyzer.summarizeShipped(modelGroups);
+          let timeline = applyAiEntries(chunk, modelGroups, summary, refMap);
+
+          // No usable entries (empty list, or every entry failed ref/group
+          // validation): retry once with that fact fed back.
+          if (!hasAiEntries(timeline)) {
+            const firstWasEmpty = summary.entries.length === 0;
+            try {
+              const retrySummary = await analyzer.summarizeShipped(modelGroups, {
+                correction: firstWasEmpty
+                  ? "Your previous response returned no entries. Return at least one entry per month/repository group, using only refs from the supplied groups (each ref at most once, only within its own group)."
+                  : "Your previous response's prIds did not validate: every ref must exist in the input groups, belong to the entry's own month/repository group, and be used at most once. Return corrected entries using only valid refs from the matching group.",
+              });
+              const retryTimeline = applyAiEntries(chunk, modelGroups, retrySummary, refMap);
+              if (hasAiEntries(retryTimeline)) {
+                timeline = retryTimeline;
+              } else if (retrySummary.entries.length === 0) {
+                addReason("AI returned no shipped entries after retry; deterministic summaries used");
+                const w = "Shipped: AI returned no shipped entries after retry; deterministic summaries used.";
+                if (!terminalWarnings.includes(w)) terminalWarnings.push(w);
+              } else {
+                addReason("AI shipped response did not validate after retry; deterministic summaries used for uncovered PRs");
+                const w = "Shipped: AI grouping response failed validation after retry; deterministic summaries used where uncovered.";
+                if (!terminalWarnings.includes(w)) terminalWarnings.push(w);
+              }
+            } catch (retryErr) {
+              addReason(`AI shipped summarization failed: ${errText(retryErr)}`);
+              const w = `Shipped summarization fell back to deterministic summaries: ${errText(retryErr)}`;
+              if (!terminalWarnings.includes(w)) terminalWarnings.push(w);
+              allEntries.push(...deterministicTimeline(chunk).entries);
+              continue;
+            }
           }
-        } catch (retryErr) {
-          addReason(`AI shipped summarization failed: ${errText(retryErr)}`);
-          terminalWarnings.push(
-            `Shipped summarization fell back to deterministic summaries: ${errText(retryErr)}`,
-          );
-          return finish(deterministicTimeline(groups));
+          allEntries.push(...timeline.entries);
+        } catch (err) {
+          progress(`Shipped summarization unavailable (${errText(err)}). Using deterministic summaries for this chunk.`);
+          addReason(`AI shipped summarization failed: ${errText(err)}`);
+          const w = `Shipped summarization fell back to deterministic summaries: ${errText(err)}`;
+          if (!terminalWarnings.includes(w)) terminalWarnings.push(w);
+          allEntries.push(...deterministicTimeline(chunk).entries);
         }
       }
 
       // Partial coverage: eligible groups with deterministic entries that the
-      // model simply didn't cover (or whose entries were rejected).
-      const eligibleKeys = new Set(eligible.map((g) => `${g.month}\u0000${g.repository}`));
-      const partialDeterministic = timeline.entries.some(
-        (e) => e.source === "deterministic" && eligibleKeys.has(`${e.month}\u0000${e.repository}`),
+      // model simply didn't cover (or whose entries were rejected/failed).
+      const partialDeterministic = allEntries.some(
+        (e) => e.source === "deterministic" && aiEligibleKeys.has(`${e.month}\u0000${e.repository}`),
       );
-      if (partialDeterministic && hasAiEntries(timeline)) {
+      if (partialDeterministic && allEntries.some((e) => e.source === "ai")) {
         addReason("some PRs were not covered by valid AI entries and used deterministic summaries");
       }
-      return finish(timeline);
+      allEntries.sort((a, b) => a.month.localeCompare(b.month) || a.repository.localeCompare(b.repository));
+      return finish({ entries: allEntries });
     } catch (err) {
       progress(`Shipped summarization unavailable (${errText(err)}). Using deterministic summaries.`);
       addReason(`AI shipped summarization failed: ${errText(err)}`);

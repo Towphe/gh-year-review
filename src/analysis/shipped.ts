@@ -134,6 +134,36 @@ export function buildModelGroups(
   return { modelGroups, refMap, repoMap };
 }
 
+export const SHIPPED_AI_BUDGET = { maxGroups: 60, maxPrs: 300 } as const;
+
+/**
+ * Partition groups (in their existing month/repo order) into chunks that each
+ * fit one AI prompt under the budget. A single group larger than maxPrs
+ * cannot be chunked further — callers exclude those (deterministic) before
+ * calling, so every returned chunk is within budget. This replaces the old
+ * all-or-nothing budget check that disabled AI for the whole year whenever
+ * totals exceeded the budget (e.g. >300 merged PRs across many months/repos).
+ */
+export function chunkShippedGroups(
+  groups: ShippedGroup[],
+  budget: { maxGroups: number; maxPrs: number } = SHIPPED_AI_BUDGET,
+): ShippedGroup[][] {
+  const chunks: ShippedGroup[][] = [];
+  let current: ShippedGroup[] = [];
+  let currentPrs = 0;
+  for (const g of groups) {
+    if (current.length > 0 && (current.length >= budget.maxGroups || currentPrs + g.prs.length > budget.maxPrs)) {
+      chunks.push(current);
+      current = [];
+      currentPrs = 0;
+    }
+    current.push(g);
+    currentPrs += g.prs.length;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
 /**
  * Merge model entries with local groups. Month/repository come from the
  * local group (model values are only used to *match* a group); every ref

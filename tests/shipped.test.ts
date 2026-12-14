@@ -423,6 +423,86 @@ describe("graph integration (--verbose)", () => {
     expect(result.shipped?.entries.every((e) => e.source === "deterministic")).toBe(true);
   });
 
+  it("chunks over-budget years into multiple AI calls instead of disabling AI entirely", async () => {
+    // 350 merged PRs across two month groups: 200 in Jan + 150 in Feb.
+    // Old all-or-nothing budget (>300 total) disabled AI for the whole year.
+    const jan = Array.from({ length: 200 }, (_, i) =>
+      pr({ id: `J${i}`, number: i + 1, title: `Jan change ${i}`, mergedAt: "2026-01-15T00:00:00Z" }),
+    );
+    const feb = Array.from({ length: 150 }, (_, i) =>
+      pr({ id: `F${i}`, number: 1000 + i, title: `Feb change ${i}`, mergedAt: "2026-02-15T00:00:00Z", createdAt: "2026-02-01T00:00:00Z" }),
+    );
+    const base = fakeActivity();
+    const activity = { ...base, pullRequests: [...jan, ...feb] };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    let calls = 0;
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped(groups: any) {
+          calls++;
+          return {
+            entries: groups.map((g: any) => ({
+              month: g.month,
+              repository: g.repository,
+              description: `AI summary for ${g.month}.`,
+              prIds: g.prs.map((p: any) => p.ref),
+            })),
+          };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(calls).toBe(2); // one call per under-budget chunk
+    expect(result.shipped?.entries.every((e) => e.source === "ai")).toBe(true);
+    expect(result.shipped?.entries.flatMap((e) => e.prIds)).toHaveLength(350);
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).not.toContain("exceeds the AI budget");
+  });
+
+  it("isolates chunk failures: one failing chunk is deterministic, others still AI", async () => {
+    const jan = Array.from({ length: 200 }, (_, i) =>
+      pr({ id: `J${i}`, number: i + 1, title: `Jan change ${i}`, mergedAt: "2026-01-15T00:00:00Z" }),
+    );
+    const feb = Array.from({ length: 150 }, (_, i) =>
+      pr({ id: `F${i}`, number: 1000 + i, title: `Feb change ${i}`, mergedAt: "2026-02-15T00:00:00Z", createdAt: "2026-02-01T00:00:00Z" }),
+    );
+    const base = fakeActivity();
+    const activity = { ...base, pullRequests: [...jan, ...feb] };
+    const config = buildConfig({ githubToken: "x", openrouterApiKey: "sk-test", year: 2026, verbose: true });
+    let calls = 0;
+    const graph = buildGraph({
+      collector: collectorFor(activity as any),
+      createAnalyzer: () => ({
+        async analyze() {
+          return { summary: "s", strengths: [], patternsToWatch: [], opportunities: [], risksAndCrutches: [] };
+        },
+        async summarizeShipped(groups: any) {
+          calls++;
+          if (calls === 1) throw new Error("provider exploded");
+          return {
+            entries: groups.map((g: any) => ({
+              month: g.month,
+              repository: g.repository,
+              description: "AI summary.",
+              prIds: g.prs.map((p: any) => p.ref),
+            })),
+          };
+        },
+      }),
+    });
+    const result = await graph.invoke({ config, aiUsed: false, warnings: [] });
+    expect(calls).toBe(2);
+    const janEntry = result.shipped?.entries.find((e) => e.month === "2026-01");
+    const febEntry = result.shipped?.entries.find((e) => e.month === "2026-02");
+    expect(janEntry?.source).toBe("deterministic");
+    expect(febEntry?.source).toBe("ai");
+    expect(result.shipped?.diagnostics?.reasons.join(" ")).toContain("provider exploded");
+    expect(result.warnings.join(" ")).toContain("provider exploded");
+  });
+
   it("falls back deterministically with a recorded reason when the retry also fails validation", async () => {
     const base = fakeActivity();
     const activity = {

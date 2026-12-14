@@ -135,8 +135,9 @@ to the model with `--allow-private-text`; any failure falls back to deterministi
 local summaries. The section carries a disclaimer defining “shipped” as merged
 (by merged date) and stating how the grouping was produced, and the coverage
 section explains why any group used deterministic summaries instead of AI
-(private-content exclusion, thin activity, oversized input, or provider/validation
-failure — invalid AI responses get one corrective retry first).
+(private-content exclusion, thin activity, a single over-budget group, or provider/validation
+failure — invalid AI responses get one corrective retry first). Large years are
+summarized in multiple under-budget chunks rather than losing AI entirely.
 
 ## FAQ
 
